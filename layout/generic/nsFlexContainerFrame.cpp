@@ -445,7 +445,8 @@ public:
   nscoord GetCrossPosition() const { return mCrossPosn; }
 
   nscoord ResolvedAscent(bool aUseFirstBaseline) const {
-    if (mAscent == ReflowOutput::ASK_FOR_BASELINE) {
+    if (mAscent == ReflowOutput::ASK_FOR_BASELINE ||
+        mAscent == NS_INTRINSIC_WIDTH_UNKNOWN) {
       // XXXdholbert We should probably be using the *container's* writing-mode
       // here, instead of the item's -- though it doesn't much matter right
       // now, because all of the baseline-handling code here essentially
@@ -1182,36 +1183,39 @@ IsOrderLEQWithDOMFallback(nsIFrame* aFrame1,
              "non-anonymous descendants?");
 
 
-  // Special case:
-  // If either frame is for generated content from ::before or ::after, then
-  // we can't use nsContentUtils::PositionIsBefore(), since that method won't
-  // recognize generated content as being an actual sibling of other nodes.
-  // We know where ::before and ::after nodes *effectively* insert in the DOM
-  // tree, though (at the beginning & end), so we can just special-case them.
   nsIAtom* pseudo1 =
     nsPlaceholderFrame::GetRealFrameFor(aFrame1)->StyleContext()->GetPseudo();
   nsIAtom* pseudo2 =
     nsPlaceholderFrame::GetRealFrameFor(aFrame2)->StyleContext()->GetPseudo();
 
-  if (pseudo1 == nsCSSPseudoElements::before ||
-      pseudo2 == nsCSSPseudoElements::after) {
-    // frame1 is ::before and/or frame2 is ::after => frame1 is LEQ frame2.
-    return true;
-  }
-  if (pseudo1 == nsCSSPseudoElements::after ||
-      pseudo2 == nsCSSPseudoElements::before) {
-    // frame1 is ::after and/or frame2 is ::before => frame1 is not LEQ frame2.
-    return false;
-  }
-
-  // Usual case: Compare DOM position.
   nsIContent* content1 = aFrame1->GetContent();
   nsIContent* content2 = aFrame2->GetContent();
-  MOZ_ASSERT(content1 != content2,
-             "Two different flex items are using the same nsIContent node for "
-             "comparison, so we may be sorting them in an arbitrary order");
+  MOZ_ASSERT(content1 && content2,
+             "why do we have a flex item without a content node?");
+ 
+  // Special case: a ::before/::after frame's content node is its originating
+  // element -- the container itself for the container's own pseudo, which is an
+  // ancestor of every other item's content node -- so
+  // CompareDocumentPosition() can't order these pairs (it answers via the
+  // sibling fast path or CONTAINED_BY depending on the exact shape, and neither
+  // carries PRECEDING).  "order" is equal by the time we get here, so the
+  // pseudo alone decides, and ::before/::after are unambiguous at equal order.
+  if (pseudo1 == nsCSSPseudoElements::before) { return true;  }
+  if (pseudo1 == nsCSSPseudoElements::after)  { return false; }
+  if (pseudo2 == nsCSSPseudoElements::before) { return false; }
+  if (pseudo2 == nsCSSPseudoElements::after)  { return true;  }
 
-  return nsContentUtils::PositionIsBefore(content1, content2);
+  // 0x01 = DOCUMENT_POSITION_DISCONNECTED, 0x02 = DOCUMENT_POSITION_PRECEDING.
+  uint32_t cdp = content2->CompareDocumentPosition(*content1);
+  if (cdp & 0x01) {
+    // Cross-tree pair (light DOM vs. shadow DOM).  CompareDocumentPosition()
+    // carries DISCONNECTED and its direction bit is implementation-specific,
+    // and neither tree reliably sorts first -- both orders occur on the same
+    // page.  Report "in order" and let the frame constructor's ordering stand
+    // rather than having the sort churn on an unanswerable question.
+    return true;
+  }
+  return (cdp & 0x02) != 0;
 }
 
 /**
@@ -2535,10 +2539,14 @@ nsFlexContainerFrame::GetFrameName(nsAString& aResult) const
 nscoord
 nsFlexContainerFrame::GetLogicalBaseline(mozilla::WritingMode aWM) const
 {
-  NS_ASSERTION(mBaselineFromLastReflow != NS_INTRINSIC_WIDTH_UNKNOWN,
-               "baseline has not been set");
-
-  if (HasAnyStateBits(NS_STATE_FLEX_SYNTHESIZE_BASELINE)) {
+  if (HasAnyStateBits(NS_STATE_FLEX_SYNTHESIZE_BASELINE) ||
+      mBaselineFromLastReflow == NS_INTRINSIC_WIDTH_UNKNOWN) {
+    // Either we have no items and were told to synthesize, or we have items
+    // but haven't been reflowed yet -- which happens when a baseline-aligned
+    // ancestor asks for our baseline during its cross-size pass, before our
+    // first DoFlexLayout.  Either way, synthesize from our margin-box rather
+    // than handing back the NS_INTRINSIC_WIDTH_UNKNOWN sentinel, which callers
+    // treat as a real (hugely negative) baseline.
     // Return a baseline synthesized from our margin-box.
     return nsContainerFrame::GetLogicalBaseline(aWM);
   }
@@ -2567,15 +2575,9 @@ void
 nsFlexContainerFrame::BuildDisplayList(nsDisplayListBuilder*   aBuilder,
                                        const nsDisplayListSet& aLists)
 {
-  // XXXdholbert hacky temporary band-aid for bug 1059138: Trivially pass this
-  // assertion (skip it, basically) if the first child is part of a shadow DOM.
-  // (IsOrderLEQWithDOMFallback doesn't know how to compare tree-position of a
-  // shadow-DOM element vs. a non-shadow-DOM element.)
-  NS_ASSERTION(
-    (!mFrames.IsEmpty() &&
-     mFrames.FirstChild()->GetContent()->GetContainingShadow()) ||
-    nsIFrame::IsFrameListSorted<IsOrderLEQWithDOMFallback>(mFrames),
-    "Child frames aren't sorted correctly");
+  NS_ASSERTION(mFrames.IsEmpty() ||
+               nsIFrame::IsFrameListSorted<IsOrderLEQWithDOMFallback>(mFrames),
+               "Child frames aren't sorted correctly");
 
   DisplayBorderBackgroundOutline(aBuilder, aLists);
 
