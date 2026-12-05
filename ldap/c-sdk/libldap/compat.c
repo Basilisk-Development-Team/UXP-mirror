@@ -51,7 +51,7 @@ static char copyright[] = "@(#) Copyright (c) 1994 The Regents of the University
 
 #include "ldap-int.h"
 
-#if defined(LINUX) || defined(AIX) || defined(_WINDOWS)
+#if defined(LINUX) || defined(HURD) || defined(__GLIBC__) || defined(AIX) || defined(_WINDOWS)
 /* 
  * Copies src to the dstsize buffer at dst. The copy will never 
  * overflow the destination buffer and the buffer will always be null 

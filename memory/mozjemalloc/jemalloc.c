@@ -168,7 +168,7 @@
 #  define MALLOC_SYSV
 #endif
 
-#ifdef MOZ_MEMORY_LINUX
+#if defined(MOZ_MEMORY_LINUX) || defined(MOZ_MEMORY_HURD)
 #define	_GNU_SOURCE /* For mremap(2). */
 #endif
 
@@ -328,7 +328,8 @@ typedef long ssize_t;
  * calls with 6 arguments
  */
 #if (defined(MOZ_MEMORY_LINUX) && !defined(__alpha__)) || \
-    (defined(MOZ_MEMORY_BSD) && defined(__GLIBC__))
+    (defined(MOZ_MEMORY_BSD) && defined(__GLIBC__)) ||    \
+    (defined(MOZ_MEMORY_HURD) && defined(__GLIBC__))
 #include <sys/syscall.h>
 #if defined(SYS_mmap) || defined(SYS_mmap2)
 static inline
@@ -1400,11 +1401,15 @@ malloc_mutex_init(malloc_mutex_t *mutex)
     InitializeSRWLock(mutex);
 #elif defined(MOZ_MEMORY_DARWIN)
 	mutex->lock = OS_SPINLOCK_INIT;
-#elif defined(MOZ_MEMORY_LINUX)
+#elif defined(MOZ_MEMORY_LINUX) || defined(MOZ_MEMORY_HURD)
 	pthread_mutexattr_t attr;
 	if (pthread_mutexattr_init(&attr) != 0)
 		return (true);
+#if defined(MOZ_MEMORY_HURD)
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_FAST_NP);
+#else // defined(MOZ_MEMORY_LINUX)
 	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ADAPTIVE_NP);
+#endif // defined(MOZ_MEMORY_HURD)
 	if (pthread_mutex_init(mutex, &attr) != 0) {
 		pthread_mutexattr_destroy(&attr);
 		return (true);
@@ -1466,11 +1471,15 @@ malloc_spin_init(malloc_spinlock_t *lock)
 	InitializeSRWLock(lock);
 #elif defined(MOZ_MEMORY_DARWIN)
 	lock->lock = OS_SPINLOCK_INIT;
-#elif defined(MOZ_MEMORY_LINUX)
+#elif defined(MOZ_MEMORY_LINUX) || defined(MOZ_MEMORY_HURD)
 	pthread_mutexattr_t attr;
 	if (pthread_mutexattr_init(&attr) != 0)
 		return (true);
+#if defined(MOZ_MEMORY_HURD)
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_FAST_NP);
+#else // defined(MOZ_MEMORY_LINUX)
 	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ADAPTIVE_NP);
+#endif // defined(MOZ_MEMORY_HURD)
 	if (pthread_mutex_init(lock, &attr) != 0) {
 		pthread_mutexattr_destroy(&attr);
 		return (true);
@@ -2361,7 +2370,7 @@ pages_purge(void *addr, size_t length)
 	}
 	unzeroed = true;
 #  else
-#    ifdef MOZ_MEMORY_LINUX
+#    if defined(MOZ_MEMORY_LINUX) || defined(MOZ_MEMORY_HURD)
 #      define JEMALLOC_MADV_PURGE MADV_DONTNEED
 #      define JEMALLOC_MADV_ZEROS true
 #    else /* FreeBSD and Darwin. */
@@ -4762,7 +4771,7 @@ huge_dalloc(void *ptr)
  * Platform-specific methods to determine the number of CPUs in a system.
  * This will be used to determine the desired number of arenas.
  */
-#if (defined(MOZ_MEMORY_LINUX))
+#if (defined(MOZ_MEMORY_LINUX)) || (defined(MOZ_MEMORY_HURD))
 #include <fcntl.h>
 
 static inline unsigned

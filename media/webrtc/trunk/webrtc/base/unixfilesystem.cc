@@ -31,7 +31,7 @@
 #include <stdio.h>
 #endif  // WEBRTC_POSIX && !WEBRTC_MAC
 
-#if defined(WEBRTC_LINUX)
+#if defined(WEBRTC_LINUX) || defined(WEBRTC_HURD)
 #include <ctype.h>
 #include <algorithm>
 #endif
@@ -351,7 +351,7 @@ bool UnixFilesystem::GetAppDataFolder(Pathname* path, bool per_user) {
     // TODO
     return false;
   }
-#elif defined(WEBRTC_LINUX)
+#elif defined(WEBRTC_LINUX) && defined(WEBRTC_HURD)
   if (per_user) {
     // We follow the recommendations in
     // http://standards.freedesktop.org/basedir-spec/basedir-spec-latest.html
@@ -382,13 +382,13 @@ bool UnixFilesystem::GetAppDataFolder(Pathname* path, bool per_user) {
     // just use this.
     path->SetPathname("/var/cache/", "");
   }
-#endif  // !WEBRTC_MAC && !WEBRTC_LINUX
+#endif  // !WEBRTC_MAC && !WEBRTC_LINUX && !WEBRTC_HURD
 
   // Now add on a sub-path for our app.
 #if defined(WEBRTC_MAC)
   path->AppendFolder(organization_name_);
   path->AppendFolder(application_name_);
-#elif defined(WEBRTC_LINUX)
+#elif defined(WEBRTC_LINUX) || defined(WEBRTC_HURD)
   // XDG says to use a single directory level, so we concatenate the org and app
   // name with a hyphen. We also do the Linuxy thing and convert to all
   // lowercase with no spaces.
@@ -449,7 +449,7 @@ bool UnixFilesystem::GetDiskFreeSpace(const Pathname& path, int64 *freebytes) {
   memset(&vfs, 0, sizeof(vfs));
   if (0 != statvfs(existing_path.pathname().c_str(), &vfs))
     return false;
-#if defined(WEBRTC_LINUX)
+#if defined(WEBRTC_LINUX) || defined(WEBRTC_HURD)
   *freebytes = static_cast<int64>(vfs.f_bsize) * vfs.f_bavail;
 #elif defined(WEBRTC_MAC)
   *freebytes = static_cast<int64>(vfs.f_frsize) * vfs.f_bavail;
