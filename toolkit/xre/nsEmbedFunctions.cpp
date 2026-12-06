@@ -75,7 +75,6 @@
 #include "GMPProcessChild.h"
 #include "GMPLoader.h"
 #endif
-#include "mozilla/gfx/GPUProcessImpl.h"
 
 #include "GeckoProfiler.h"
 
@@ -453,7 +452,6 @@ XRE_InitChildProcess(int aArgc,
   MessageLoop::Type uiLoopType;
   switch (XRE_GetProcessType()) {
   case GeckoProcessType_Content:
-  case GeckoProcessType_GPU:
       // Content processes need the XPCOM/chromium frankenventloop
       uiLoopType = MessageLoop::TYPE_MOZILLA_CHILD;
       break;
@@ -528,10 +526,6 @@ XRE_InitChildProcess(int aArgc,
 #else
         NS_RUNTIMEABORT("rebuild with Gecko Media Plugins enabled");
 #endif
-        break;
-
-      case GeckoProcessType_GPU:
-        process = new gfx::GPUProcessImpl(parentPID);
         break;
 
       default:
