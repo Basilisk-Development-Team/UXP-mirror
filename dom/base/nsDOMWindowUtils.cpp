@@ -4042,19 +4042,6 @@ nsDOMWindowUtils::ForceReflowInterrupt()
   return NS_OK;
 }
 
-NS_IMETHODIMP
-nsDOMWindowUtils::TerminateGPUProcess()
-{
-  return NS_OK;
-}
-
-NS_IMETHODIMP
-nsDOMWindowUtils::GetGpuProcessPid(int32_t* aPid)
-{
-  *aPid = -1;
-  return NS_OK;
-}
-
 NS_INTERFACE_MAP_BEGIN(nsTranslationNodeList)
   NS_INTERFACE_MAP_ENTRY(nsISupports)
   NS_INTERFACE_MAP_ENTRY(nsITranslationNodeList)
