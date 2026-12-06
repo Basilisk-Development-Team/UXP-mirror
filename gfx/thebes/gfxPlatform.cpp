@@ -8,7 +8,7 @@
 #include "mozilla/layers/ImageBridgeChild.h"
 #include "mozilla/layers/ISurfaceAllocator.h"     // for GfxMemoryImageReporter
 #include "mozilla/gfx/gfxVars.h"
-#include "mozilla/gfx/GPUProcessManager.h"
+#include "mozilla/layers/LayerTreeOwnerTracker.h"
 #include "mozilla/gfx/GraphicsMessages.h"
 #include "mozilla/ClearOnShutdown.h"
 #include "mozilla/TimeStamp.h"
@@ -122,7 +122,6 @@ class mozilla::gl::SkiaGLGlue : public GenericAtomicRefCounted {
 #include "SoftwareVsyncSource.h"
 #include "nscore.h" // for NS_FREE_PERMANENT_DATA
 #include "mozilla/dom/ContentChild.h"
-#include "mozilla/gfx/GPUParent.h"
 #include "prsystem.h"
 
 namespace mozilla {
@@ -267,9 +266,6 @@ void CrashStatsLogForwarder::UpdateCrashReport()
   case GeckoProcessType_Content:
     logAnnotation = "|[C";
     break;
-  case GeckoProcessType_GPU:
-    logAnnotation = "|[G";
-    break;
   default:
     logAnnotation = "|[X";
     break;
@@ -295,14 +291,11 @@ class LogForwarderEvent : public Runnable
   explicit LogForwarderEvent(const nsCString& aMessage) : mMessage(aMessage) {}
 
   NS_IMETHOD Run() override {
-    MOZ_ASSERT(NS_IsMainThread() && (XRE_IsContentProcess() || XRE_IsGPUProcess()));
+    MOZ_ASSERT(NS_IsMainThread() && XRE_IsContentProcess());
 
     if (XRE_IsContentProcess()) {
       dom::ContentChild* cc = dom::ContentChild::GetSingleton();
       Unused << cc->SendGraphicsError(mMessage);
-    } else if (XRE_IsGPUProcess()) {
-      GPUParent* gp = GPUParent::GetSingleton();
-      Unused << gp->SendGraphicsError(mMessage);
     }
 
     return NS_OK;
@@ -329,9 +322,6 @@ void CrashStatsLogForwarder::Log(const std::string& aString)
       if (XRE_IsContentProcess()) {
         dom::ContentChild* cc = dom::ContentChild::GetSingleton();
         Unused << cc->SendGraphicsError(stringToSend);
-      } else if (XRE_IsGPUProcess()) {
-        GPUParent* gp = GPUParent::GetSingleton();
-        Unused << gp->SendGraphicsError(stringToSend);
       }
     } else {
       nsCOMPtr<nsIRunnable> r1 = new LogForwarderEvent(stringToSend);
@@ -526,7 +516,6 @@ static uint32_t GetSkiaGlyphCacheSize()
 void
 gfxPlatform::Init()
 {
-    MOZ_RELEASE_ASSERT(!XRE_IsGPUProcess(), "GFX: Not allowed in GPU process.");
     MOZ_RELEASE_ASSERT(NS_IsMainThread(), "GFX: Not in main thread.");
 
     if (gEverInitialized) {
@@ -542,7 +531,7 @@ gfxPlatform::Init()
     gfxConfig::Init();
 
     if (XRE_IsParentProcess()) {
-      GPUProcessManager::Initialize();
+      LayerTreeOwnerTracker::Initialize();
 
       if (Preferences::GetBool("media.wmf.skip-blacklist")) {
         gfxVars::SetPDMWMFDisableD3D11Dlls(nsCString());
@@ -580,11 +569,6 @@ gfxPlatform::Init()
     #error "No gfxPlatform implementation available"
 #endif
     gPlatform->InitAcceleration();
-
-    if (gfxConfig::IsEnabled(Feature::GPU_PROCESS)) {
-      GPUProcessManager* gpu = GPUProcessManager::Get();
-      gpu->LaunchGPUProcess();
-    }
 
     if (XRE_IsParentProcess()) {
       if (gfxPlatform::ForceSoftwareVsync()) {
@@ -765,7 +749,7 @@ gfxPlatform::Shutdown()
 #endif
 
     if (XRE_IsParentProcess()) {
-      GPUProcessManager::Shutdown();
+      LayerTreeOwnerTracker::Shutdown();
     }
 
     gfx::Factory::ShutDown();
@@ -2040,35 +2024,7 @@ gfxPlatform::InitAcceleration()
                                          "media.hardware-video-decoding.failed",
                                          nullptr,
                                          Preferences::ExactMatch);
-    InitGPUProcessPrefs();
   }
-}
-
-void
-gfxPlatform::InitGPUProcessPrefs()
-{
-  // We want to hide this from about:support, so only set a default if the
-  // pref is known to be true.
-  if (!gfxPrefs::GPUProcessDevEnabled() && !gfxPrefs::GPUProcessDevForceEnabled()) {
-    return;
-  }
-
-  FeatureState& gpuProc = gfxConfig::GetFeature(Feature::GPU_PROCESS);
-
-  gpuProc.SetDefaultFromPref(
-    gfxPrefs::GetGPUProcessDevEnabledPrefName(),
-    true,
-    gfxPrefs::GetGPUProcessDevEnabledPrefDefault());
-
-  if (gfxPrefs::GPUProcessDevForceEnabled()) {
-    gpuProc.UserForceEnable("User force-enabled via pref");
-  }
-
-  gpuProc.ForceDisable(
-    FeatureStatus::Unavailable,
-    "GPU processes are not supported",
-    NS_LITERAL_CSTRING("FEATURE_FAILURE_NO_E10S"));
-  return;
 }
 
 void
@@ -2151,10 +2107,6 @@ gfxPlatform::DisableBufferRotation()
 /* static */ bool
 gfxPlatform::UsesOffMainThreadCompositing()
 {
-  if (XRE_GetProcessType() == GeckoProcessType_GPU) {
-    return true;
-  }
-
   static bool firstTime = true;
   static bool result = false;
 
@@ -2338,7 +2290,6 @@ gfxPlatform::BuildContentDeviceData(mozilla::gfx::ContentDeviceData* aOut)
   MOZ_ASSERT(XRE_IsParentProcess());
 
   // Make sure our settings are synchronized from the GPU process.
-  GPUProcessManager::Get()->EnsureGPUReady();
 
   aOut->prefs().hwCompositing() = gfxConfig::GetValue(Feature::HW_COMPOSITING);
   aOut->prefs().oglCompositing() = gfxConfig::GetValue(Feature::OPENGL_COMPOSITING);

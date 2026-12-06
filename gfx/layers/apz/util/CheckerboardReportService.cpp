@@ -12,8 +12,6 @@
 #include "mozilla/ClearOnShutdown.h" // for ClearOnShutdown
 #include "mozilla/Unused.h"
 #include "mozilla/dom/CheckerboardReportServiceBinding.h" // for dom::CheckerboardReports
-#include "mozilla/gfx/GPUParent.h"
-#include "mozilla/gfx/GPUProcessManager.h"
 #include "nsContentUtils.h" // for nsContentUtils
 #include "nsXULAppAPI.h"
 
@@ -46,14 +44,6 @@ CheckerboardEventStorage::Report(uint32_t aSeverity, const std::string& aLog)
       CheckerboardEventStorage::Report(aSeverity, aLog);
     });
     NS_DispatchToMainThread(task.forget());
-    return;
-  }
-
-  if (XRE_IsGPUProcess()) {
-    if (gfx::GPUParent* gpu = gfx::GPUParent::GetSingleton()) {
-      nsCString log(aLog.c_str());
-      Unused << gpu->SendReportCheckerboard(aSeverity, log);
-    }
     return;
   }
 
@@ -212,10 +202,6 @@ void
 CheckerboardReportService::FlushActiveReports()
 {
   MOZ_ASSERT(XRE_IsParentProcess());
-  gfx::GPUProcessManager* gpu = gfx::GPUProcessManager::Get();
-  if (gpu && gpu->NotifyGpuObservers("APZ:FlushActiveCheckerboard")) {
-    return;
-  }
 
   nsCOMPtr<nsIObserverService> obsSvc = mozilla::services::GetObserverService();
   MOZ_ASSERT(obsSvc);

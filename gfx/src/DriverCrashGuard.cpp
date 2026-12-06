@@ -63,11 +63,6 @@ DriverCrashGuard::InitializeIfNeeded()
 static inline bool
 AreCrashGuardsEnabled()
 {
-  // Crash guard isn't supported in the GPU process since the entire
-  // process is basically a crash guard.
-  if (XRE_IsGPUProcess()) {
-    return false;
-  }
   // Check to see if all guards have been disabled through the environment.
   if (gfxEnv::DisableCrashGuard()) {
     return false;

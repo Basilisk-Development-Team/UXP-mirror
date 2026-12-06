@@ -103,8 +103,7 @@ DeviceManagerDx::ReleaseD3D11()
 static inline bool
 ProcessOwnsCompositor()
 {
-  return XRE_GetProcessType() == GeckoProcessType_GPU ||
-         (XRE_IsParentProcess() && !gfxConfig::IsEnabled(Feature::GPU_PROCESS));
+  return XRE_IsParentProcess();
 }
 
 bool
@@ -150,7 +149,7 @@ DeviceManagerDx::ExportDeviceInfo(D3D11DeviceStatus* aOut)
   // Even though the parent process might not own the compositor, we still
   // populate DeviceManagerDx with device statistics (for simplicity).
   // That means it still gets queried for compositor information.
-  MOZ_ASSERT(XRE_IsParentProcess() || XRE_GetProcessType() == GeckoProcessType_GPU);
+  MOZ_ASSERT(XRE_IsParentProcess());
 
   if (mDeviceStatus) {
     *aOut = mDeviceStatus.value();
@@ -307,14 +306,6 @@ DeviceManagerDx::CreateCompositorDevice(FeatureState& d3d11)
   if (!adapter) {
     d3d11.SetFailed(FeatureStatus::Unavailable, "Failed to acquire a DXGI adapter",
                     NS_LITERAL_CSTRING("FEATURE_FAILURE_D3D11_DXGI"));
-    return;
-  }
-
-  if (XRE_IsGPUProcess() && !D3D11Checks::DoesRemotePresentWork(adapter)) {
-    d3d11.SetFailed(
-      FeatureStatus::Unavailable,
-      "DXGI does not support out-of-process presentation",
-      NS_LITERAL_CSTRING("FEATURE_FAILURE_D3D11_REMOTE_PRESENT"));
     return;
   }
 
