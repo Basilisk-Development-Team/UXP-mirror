@@ -7,23 +7,28 @@ Visual Studio Projects
 The build system contains alpha support for generating Visual Studio
 project files to aid with development.
 
-To generate Visual Studio project files, you'll need to have a configured tree::
+To generate and open the Visual Studio solution, you'll need a configured tree::
 
    mach configure
 
 (If you have built recently, your tree is already configured.)
 
-Then, simply generate the Visual Studio build backend::
+Then run::
+
+   mach ide visualstudio
+
+This runs ``mach build export`` (so generated headers are available for
+IntelliSense), generates the Visual Studio project files, and opens the
+resulting ``mozilla.sln`` solution file.
+
+If you only want to generate the project files without running ``export`` or
+launching Visual Studio, run::
 
    mach build-backend -b VisualStudio
 
 If all goes well, the path to the generated Solution (``.sln``) file should be
-printed. You should be able to open that solution with Visual Studio 2010 or
-newer.
-
-Currently, output is hard-coded to the Visual Studio 2010 format. If you open
-the solution in a newer Visual Studio release, you will be prompted to upgrade
-projects. Simply click through the wizard to do that.
+printed. You should be able to open that solution with Visual Studio 2015 or
+newer. The project toolset version is matched to the configured MSVC compiler.
 
 Structure of Solution
 =====================
@@ -94,6 +99,6 @@ batch script. This script essentially allows you to invoke mach commands
 inside the MozillaBuild environment without having to load MozillaBuild.
 
 While projects currently only utilize the ``mach build`` command, the batch
-script does not limit it's use: any mach command can be invoked. Developers
+script does not limit its use: any mach command can be invoked. Developers
 may abuse this fact to add custom projects and commands that invoke other
 mach commands.
