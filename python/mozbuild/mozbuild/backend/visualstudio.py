@@ -429,10 +429,11 @@ class VisualStudioBackend(CommonBackend):
             e = e.appendChild(doc.createElement('Value'))
             e.appendChild(doc.createTextNode('$(%s)' % k))
 
+        app_srcdir = self.environment.substs.get('EXTERNAL_SOURCE_DIR') or self.environment.topsrcdir
         add_var('TopObjDir', os.path.normpath(self.environment.topobjdir))
         add_var('TopSrcDir', os.path.normpath(self.environment.topsrcdir))
         add_var('PYTHON', '$(TopObjDir)\\_virtualenv\\Scripts\\python.exe')
-        add_var('MACH', '$(TopSrcDir)\\mach')
+        add_var('MACH', os.path.normpath(os.path.join(app_srcdir, 'mach')))
 
         # From MozillaBuild.
         add_var('DefaultIncludes', os.environ.get('INCLUDE', ''))
@@ -455,23 +456,21 @@ class VisualStudioBackend(CommonBackend):
 
             yield k, v
 
-        yield 'TOPSRCDIR', self.environment.topsrcdir
+        app_srcdir = self.environment.substs.get('EXTERNAL_SOURCE_DIR') or self.environment.topsrcdir
+        yield 'TOPSRCDIR', app_srcdir
         yield 'TOPOBJDIR', self.environment.topobjdir
 
     def _write_mach_powershell(self, fh):
         for k, v in self._relevant_environment_variables():
             fh.write('$env:%s = "%s"\r\n' % (k, v))
 
-        relpath = os.path.relpath(self.environment.topsrcdir,
-            self.environment.topobjdir).replace('\\', '/')
-
-        fh.write('$bashargs = "%s/mach", "--log-no-times"\r\n' % relpath)
+        fh.write('$bashargs = "./mach", "--log-no-times"\r\n')
         fh.write('$bashargs = $bashargs + $args\r\n')
 
         fh.write("$expanded = $bashargs -join ' '\r\n")
         fh.write('$procargs = "-c", $expanded\r\n')
 
-        fh.write('Start-Process -WorkingDirectory $env:TOPOBJDIR '
+        fh.write('Start-Process -WorkingDirectory $env:TOPSRCDIR '
             '-FilePath $env:MOZILLABUILD\\msys\\bin\\bash '
             '-ArgumentList $procargs '
             '-Wait -NoNewWindow\r\n')
@@ -486,18 +485,12 @@ class VisualStudioBackend(CommonBackend):
         for k, v in self._relevant_environment_variables():
             fh.write('SET "%s=%s"\r\n' % (k, v))
 
-        fh.write('cd %TOPOBJDIR%\r\n')
-
-        # We need to convert Windows-native paths to msys paths. Easiest way is
-        # relative paths, since munging c:\ to /c/ is slightly more
-        # complicated.
-        relpath = os.path.relpath(self.environment.topsrcdir,
-            self.environment.topobjdir).replace('\\', '/')
+        fh.write('cd /d %TOPSRCDIR%\r\n')
 
         # We go through mach because it has the logic for choosing the most
         # appropriate build tool.
-        fh.write('"%%MOZILLABUILD%%\\msys\\bin\\bash" '
-            '-c "%s/mach --log-no-times %%1 %%2 %%3 %%4 %%5 %%6 %%7"' % relpath)
+        fh.write('"%MOZILLABUILD%\\msys\\bin\\bash" '
+            '-c "./mach --log-no-times %1 %2 %3 %4 %5 %6 %7"\r\n')
 
     def _write_vs_project(self, out_dir, basename, name, **kwargs):
         root = '%s.vcxproj' % basename
