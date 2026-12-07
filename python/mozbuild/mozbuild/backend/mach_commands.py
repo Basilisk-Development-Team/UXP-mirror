@@ -6,9 +6,7 @@ from __future__ import absolute_import, print_function, unicode_literals
 
 import argparse
 import os
-import sys
 import subprocess
-import which
 
 from mozbuild.base import (
     MachCommandBase,
@@ -26,7 +24,7 @@ class MachCommands(MachCommandBase):
         description='Generate a project and launch an IDE.')
     @CommandArgument('ide', choices=['visualstudio'])
     @CommandArgument('args', nargs=argparse.REMAINDER)
-    def eclipse(self, ide, args):
+    def ide(self, ide, args):
         if ide == 'visualstudio':
             backend = 'VisualStudio'
 
@@ -42,10 +40,11 @@ class MachCommands(MachCommandBase):
         if res != 0:
             return 1
 
-
         if ide == 'visualstudio':
             visual_studio_workspace_dir = self.get_visualstudio_workspace_path()
-            process = subprocess.call(['explorer.exe', visual_studio_workspace_dir])
+            subprocess.call(['explorer.exe', visual_studio_workspace_dir])
+
+        return 0
 
     def get_visualstudio_workspace_path(self):
         return os.path.normpath(os.path.join(self.topobjdir, 'msvc', 'mozilla.sln'))
