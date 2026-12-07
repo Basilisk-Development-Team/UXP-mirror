@@ -38,6 +38,25 @@ def get_id(name):
         name = name.decode('utf-8')
     return str(uuid.uuid5(uuid.NAMESPACE_URL, name)).upper()
 
+def msc_ver_to_visual_studio_product(msc_ver):
+    if not msc_ver:
+        return None
+    try:
+        ver = int(msc_ver)
+    except ValueError:
+        return None
+    if ver >= 1950:
+        return '2026'
+    elif ver >= 1930:
+        return '2022'
+    elif ver >= 1920:
+        return '2019'
+    elif ver >= 1910:
+        return '2017'
+    elif ver >= 1900:
+        return '2015'
+    return None
+
 def visual_studio_product_to_solution_version(version):
     if version == '2015':
         return '12.00', '14'
@@ -83,7 +102,15 @@ class VisualStudioBackend(CommonBackend):
         self._out_dir = os.path.join(self.environment.topobjdir, 'msvc')
         self._projsubdir = 'projects'
 
-        self._version = self.environment.substs.get('MSVS_VERSION', '2022')
+        self._version = (
+            msc_ver_to_visual_studio_product(self.environment.substs.get('_MSC_VER'))
+            or self.environment.substs.get('MSVS_VERSION', '2022')
+        )
+        self._platform = {
+            'x86_64': 'x64',
+            'aarch64': 'ARM64',
+            'arm': 'ARM',
+        }.get(self.environment.substs.get('CPU_ARCH'), 'Win32')
 
         self._paths_to_sources = {}
         self._paths_to_includes = {}
@@ -334,20 +361,22 @@ class VisualStudioBackend(CommonBackend):
 
         # Make every project a member of our one configuration.
         fh.write('\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\r\n')
-        fh.write('\t\tBuild|Win32 = Build|Win32\r\n')
+        fh.write('\t\tBuild|%s = Build|%s\r\n' % (self._platform, self._platform))
         fh.write('\tEndGlobalSection\r\n')
 
         # Set every project's active configuration to the one configuration and
         # set up the default build project.
         fh.write('\tGlobalSection(ProjectConfigurationPlatforms) = postSolution\r\n')
         for name, project in sorted(projects.items()):
-            fh.write('\t\t{%s}.Build|Win32.ActiveCfg = Build|Win32\r\n' % project[0])
+            fh.write('\t\t{%s}.Build|%s.ActiveCfg = Build|%s\r\n' % (
+                project[0], self._platform, self._platform))
 
             # Only build the full build target by default.
             # It's important we don't write multiple entries here because they
             # conflict!
             if name == 'target_full':
-                fh.write('\t\t{%s}.Build|Win32.Build.0 = Build|Win32\r\n' % project[0])
+                fh.write('\t\t{%s}.Build|%s.Build.0 = Build|%s\r\n' % (
+                    project[0], self._platform, self._platform))
 
         fh.write('\tEndGlobalSection\r\n')
 
@@ -476,7 +505,7 @@ class VisualStudioBackend(CommonBackend):
 
         with self._write_file(os.path.join(out_dir, root), mode='rb') as fh:
             project_id, name = VisualStudioBackend.write_vs_project(fh,
-                self._version, project_id, name, **kwargs)
+                self._version, project_id, name, platform=self._platform, **kwargs)
 
         with self._write_file(os.path.join(out_dir, '%s.user' % root), mode='rb') as fh:
             fh.write('<?xml version="1.0" encoding="utf-8"?>\r\n')
@@ -490,7 +519,7 @@ class VisualStudioBackend(CommonBackend):
     def write_vs_project(fh, version, project_id, name, includes=[],
         forced_includes=[], defines=[],
         build_command=None, clean_command=None,
-        debugger=None, headers=[], sources=[]):
+        debugger=None, headers=[], sources=[], platform='Win32'):
 
         impl = getDOMImplementation()
         doc = impl.createDocument(MSBUILD_NAMESPACE, 'Project', None)
@@ -504,13 +533,13 @@ class VisualStudioBackend(CommonBackend):
         ig.setAttribute('Label', 'ProjectConfigurations')
 
         pc = ig.appendChild(doc.createElement('ProjectConfiguration'))
-        pc.setAttribute('Include', 'Build|Win32')
+        pc.setAttribute('Include', 'Build|%s' % platform)
 
         c = pc.appendChild(doc.createElement('Configuration'))
         c.appendChild(doc.createTextNode('Build'))
 
         p = pc.appendChild(doc.createElement('Platform'))
-        p.appendChild(doc.createTextNode('Win32'))
+        p.appendChild(doc.createTextNode(platform))
 
         pg = project.appendChild(doc.createElement('PropertyGroup'))
         pg.setAttribute('Label', 'Globals')
@@ -550,7 +579,7 @@ class VisualStudioBackend(CommonBackend):
         ct.appendChild(doc.createTextNode('Makefile'))
 
         pg = project.appendChild(doc.createElement('PropertyGroup'))
-        pg.setAttribute('Condition', "'$(Configuration)|$(Platform)'=='Build|Win32'")
+        pg.setAttribute('Condition', "'$(Configuration)|$(Platform)'=='Build|%s'" % platform)
 
         if build_command:
             n = pg.appendChild(doc.createElement('NMakeBuildCommandLine'))
