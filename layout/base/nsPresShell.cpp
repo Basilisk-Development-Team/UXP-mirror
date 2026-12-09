@@ -5932,6 +5932,9 @@ PresShell::DoUpdateApproximateFrameVisibility(bool aRemoveOnly)
     return;
   }
 
+  // Visibility callbacks must not destroy frames during the update.
+  nsAutoScriptBlocker scriptBlocker;
+
   // call update on that frame
   nsIFrame* rootFrame = GetRootFrame();
   if (!rootFrame) {
