@@ -6435,65 +6435,52 @@ CSSParserImpl::ParseLayerRule(RuleAppendFunc aAppendFunc, void* aProcessData)
   // followed by a "{", which indicates an anonymous layer.
   bool isStatement = false;
   if (tk->mType == eCSSToken_Ident) {
-    name.Assign(tk->mIdent);
-    path.AppendElement(tk->mIdent);
-
-    bool parsing = true;
-    bool expectIdent = false;
-    while (parsing) {
-      if (!GetToken(true)) {
+    for (;;) {
+      if (tk->mType != eCSSToken_Ident || IsReservedLayerIdent(tk->mIdent)) {
         return false;
       }
+      name.Assign(tk->mIdent);
+      path.AppendElement(tk->mIdent);
 
-      switch (tk->mType) {
-        case eCSSToken_Symbol: {
-          if ('.' == tk->mSymbol) {
-            expectIdent = true;
-            if (!name.IsEmpty()) {
-              name.Append(tk->mSymbol);
-              continue;
-            }
-            parsing = false;
-            break;
-          } else if (',' == tk->mSymbol || ';' == tk->mSymbol || '{' == tk->mSymbol) {
-            if (expectIdent) {
-              parsing = false;
-              break;
-            }
-            nameList.AppendElement(name);
-            pathList.AppendElement(path);
-            if ('{' == tk->mSymbol) {
-              if (nameList.Length() > 1) {
-                return false;
-              }
-              parsing = false;
-              break;
-            } else if (';' == tk->mSymbol) {
-              isStatement = true;
-              parsing = false;
-              break;
-            }
-            name.Truncate();
-            path.Clear();
-            expectIdent = true;
-            continue;
+      while (GetToken(false)) {
+        if (tk->mType == eCSSToken_Symbol && '.' == tk->mSymbol) {
+          if (!GetToken(false) ||
+              tk->mType != eCSSToken_Ident ||
+              IsReservedLayerIdent(tk->mIdent)) {
+            return false;
           }
-        }
-        case eCSSToken_Ident: {
-          expectIdent = false;
+          name.Append('.');
           name.Append(tk->mIdent);
           path.AppendElement(tk->mIdent);
+        } else {
+          UngetToken();
           break;
         }
-        default: {
+      }
+
+      nameList.AppendElement(name);
+      pathList.AppendElement(path);
+
+      if (!GetToken(true) || tk->mType != eCSSToken_Symbol) {
+        return false;
+      }
+      if ('{' == tk->mSymbol) {
+        if (nameList.Length() > 1) {
           return false;
         }
+        break;
+      } else if (';' == tk->mSymbol) {
+        isStatement = true;
+        break;
+      } else if (',' == tk->mSymbol) {
+        name.Truncate();
+        path.Clear();
+        if (!GetToken(true)) {
+          return false;
+        }
+      } else {
+        return false;
       }
-    }
-
-    if (expectIdent) {
-      UngetToken();
-      return false;
     }
   } else if (tk->mType == eCSSToken_Symbol) {
     if ('{' != tk->mSymbol) {
@@ -8960,7 +8947,7 @@ CSSParserImpl::ParseColorComponent(uint8_t& aComponent, Maybe<char> aSeparator)
     value = mToken.mNumber;
   } else if (IsCalcFunctionToken(mToken)) {
     nsCSSValue aValue;
-    if (!ParseCalc(aValue, VARIANT_LPN | VARIANT_CALC)) {
+    if (!ParseCalc(aValue, VARIANT_NUMBER)) {
       return false;
     }
     ReduceNumberCalcOps ops;
@@ -8996,7 +8983,7 @@ CSSParserImpl::ParseColorComponent(float& aComponent, Maybe<char> aSeparator)
     value = mToken.mNumber;
   } else if (IsCalcFunctionToken(mToken)) {
     nsCSSValue aValue;
-    if (!ParseCalc(aValue, VARIANT_LPN | VARIANT_CALC)) {
+    if (!ParseCalc(aValue, VARIANT_PERCENT)) {
       return false;
     }
     ReducePercentageCalcOps ops;
@@ -16469,12 +16456,19 @@ CSSParserImpl::ParseCalcTerm(nsCSSValue& aValue, uint32_t& aVariantMask)
   }
   // If we did the value parsing, we need to adjust aVariantMask to
   // reflect which option we took (see above).
-  if (aVariantMask & VARIANT_NUMBER) {
-    if (aValue.GetUnit() == eCSSUnit_Number) {
-      aVariantMask = VARIANT_NUMBER;
-    } else {
-      aVariantMask &= ~int32_t(VARIANT_NUMBER);
-    }
+  nsCSSUnit unit = aValue.GetUnit();
+  if (unit == eCSSUnit_Number) {
+    aVariantMask = VARIANT_NUMBER;
+  } else if (aValue.IsAngularUnit()) {
+    aVariantMask = VARIANT_ANGLE;
+  } else if (aValue.IsTimeUnit()) {
+    aVariantMask = VARIANT_TIME;
+  } else if (aValue.IsFrequencyUnit()) {
+    aVariantMask = VARIANT_FREQUENCY;
+  } else if (unit == eCSSUnit_Percent && !(aVariantMask & VARIANT_LENGTH)) {
+    aVariantMask = VARIANT_PERCENT;
+  } else if (aVariantMask & VARIANT_NUMBER) {
+    aVariantMask &= ~int32_t(VARIANT_NUMBER);
   }
   return true;
 }
