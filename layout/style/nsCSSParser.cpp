@@ -1048,6 +1048,8 @@ protected:
   void ProcessImport(const nsString& aURLSpec,
                      nsMediaList* aMedia,
                      const nsString& aLayerName,
+                     nsTArray<nsString>& aLayerPath,
+                     const bool aIsAnonymousLayer,
                      RuleAppendFunc aAppendFunc,
                      void* aProcessData,
                      uint32_t aLineNumber,
@@ -1863,6 +1865,7 @@ protected:
   // places in CSSStyleSheet.cpp (e.g in insertRule, RebuildChildList).
   enum nsCSSSection {
     eCSSSection_Charset,
+    eCSSSection_EarlyLayers,
     eCSSSection_Import,
     eCSSSection_NameSpace,
     eCSSSection_General
@@ -1920,6 +1923,10 @@ protected:
   // True if we are somewhere within a @supports rule whose condition is
   // false.
   bool mInFailingSupportsRule : 1;
+
+  // True if we have parsed a layer block rule before any @import, such as:
+  // @layer <layer-name>? { ... }
+  bool mParsedLayerBlockRuleBeforeGeneral : 1;
 
   // True if we will suppress all parse errors (except unexpected EOFs).
   // This is used to prevent errors for declarations inside a failing
@@ -2039,6 +2046,7 @@ CSSParserImpl::CSSParserImpl()
     mInSupportsCondition(false),
     mInContainer(false),
     mInFailingSupportsRule(false),
+    mParsedLayerBlockRuleBeforeGeneral(false),
     mSuppressErrors(false),
     mSheetPrincipalRequired(true),
     mCalcAllowsTypedArithmetic(false),
@@ -3831,7 +3839,7 @@ CSSParserImpl::ParseAtRule(RuleAppendFunc aAppendFunc,
   if ((mSection <= eCSSSection_Charset) &&
       (mToken.mIdent.LowerCaseEqualsLiteral("charset"))) {
     parseFunc = &CSSParserImpl::ParseCharsetRule;
-    newSection = eCSSSection_Import;  // only one charset allowed
+    newSection = eCSSSection_EarlyLayers;  // only one charset allowed
 
   } else if ((mSection <= eCSSSection_Import) &&
              mToken.mIdent.LowerCaseEqualsLiteral("import")) {
@@ -3884,7 +3892,13 @@ CSSParserImpl::ParseAtRule(RuleAppendFunc aAppendFunc,
   } else if (mToken.mIdent.LowerCaseEqualsLiteral("layer") &&
              sCascadeLayersEnabled) {
     parseFunc = &CSSParserImpl::ParseLayerRule;
-    newSection = eCSSSection_General;
+    // Layer statement rules are allowed before @import and @namespace,
+    // as long as they come after @charset (if present).
+    // If a @layer rule appears after an @import or @namespace rule,
+    // any following @import or @namespace rules will be ignored.
+    newSection = (!aInAtRule && mSection <= eCSSSection_EarlyLayers)
+      ? eCSSSection_EarlyLayers
+      : eCSSSection_General;
 
   } else if (mToken.mIdent.LowerCaseEqualsLiteral("counter-style")) {
     parseFunc = &CSSParserImpl::ParseCounterStyleRule;
@@ -3906,10 +3920,19 @@ CSSParserImpl::ParseAtRule(RuleAppendFunc aAppendFunc,
     REPORT_UNEXPECTED_TOKEN(PEGroupRuleNestedAtRule);
   }
 
+  mParsedLayerBlockRuleBeforeGeneral = false;
   if (unnestable || !(this->*parseFunc)(aAppendFunc, aData)) {
+    mParsedLayerBlockRuleBeforeGeneral = false;
     // Skip over invalid at rule, don't advance section
     OUTPUT_ERROR();
     return SkipAtRule(aInAtRule);
+  }
+
+  // Since we encountered a layer block rule early, subsequent
+  // @import and @namespace rules will be ignored.
+  if (mParsedLayerBlockRuleBeforeGeneral) {
+    newSection = eCSSSection_General;
+    mParsedLayerBlockRuleBeforeGeneral = false;
   }
 
   // Nested @-rules don't affect the top-level rule chain requirement
@@ -4427,7 +4450,23 @@ CSSParserImpl::ParseMediaQueryExpression(nsMediaQuery* aQuery,
   return true;
 }
 
-// Parse a CSS2 import rule: "@import STRING | URL [medium [, medium]]"
+static MOZ_ALWAYS_INLINE bool
+IsReservedLayerIdent(const nsAString& aIdent)
+{
+  return aIdent.LowerCaseEqualsLiteral("initial") ||
+         aIdent.LowerCaseEqualsLiteral("inherit") ||
+         aIdent.LowerCaseEqualsLiteral("unset") ||
+         aIdent.LowerCaseEqualsLiteral("revert") ||
+         aIdent.LowerCaseEqualsLiteral("revert-layer");
+}
+
+// Parse a CSS Cascade 5 import rule:
+// @import [ <url> | <string> ]
+//         [ layer | layer(<layer-name>) ]?
+//         <import-conditions> ;
+// <import-conditions> = [ supports( [ <supports-condition> | <declaration> ] ) ]?
+//                       <media-query-list>?
+// TODO: <supports-condition> is not yet supported.
 bool
 CSSParserImpl::ParseImportRule(RuleAppendFunc aAppendFunc, void* aData)
 {
@@ -4439,6 +4478,59 @@ CSSParserImpl::ParseImportRule(RuleAppendFunc aAppendFunc, void* aData)
       !ParseURLOrString(url)) {
     REPORT_UNEXPECTED_TOKEN(PEImportNotURI);
     return false;
+  }
+
+  bool isAnonymousLayer = false;
+  nsString layerName;
+  nsTArray<nsString> layerPath;
+  {
+    nsAutoCSSParserInputStateRestorer restorer(this);
+    if (GetToken(true)) {
+      if (mToken.mType == eCSSToken_Function &&
+          mToken.mIdent.LowerCaseEqualsLiteral("layer") &&
+          sCascadeLayersEnabled) {
+        bool validLayer = false;
+        if (GetToken(true) &&
+            mToken.mType == eCSSToken_Ident &&
+            !IsReservedLayerIdent(mToken.mIdent)) {
+          layerName.Append(mToken.mIdent);
+          layerPath.AppendElement(mToken.mIdent);
+          validLayer = true;
+          while (GetToken(false)) {
+            if (mToken.mType == eCSSToken_Symbol && '.' == mToken.mSymbol) {
+              if (!GetToken(false) ||
+                  mToken.mType != eCSSToken_Ident ||
+                  IsReservedLayerIdent(mToken.mIdent)) {
+                validLayer = false;
+                break;
+              }
+              layerName.Append('.');
+              layerName.Append(mToken.mIdent);
+              layerPath.AppendElement(mToken.mIdent);
+            } else {
+              UngetToken();
+              break;
+            }
+          }
+          if (validLayer && !ExpectSymbol(')', true)) {
+            validLayer = false;
+          }
+        }
+        if (validLayer) {
+          restorer.DoNotRestore();
+        } else {
+          // Invalid layer() declaration: backtrack and let GatherMedia parse
+          // it as a <general-enclosed> media query.
+          layerName.Truncate();
+          layerPath.Clear();
+        }
+      } else if (mToken.mType == eCSSToken_Ident &&
+                 mToken.mIdent.LowerCaseEqualsLiteral("layer") &&
+                 sCascadeLayersEnabled) {
+        isAnonymousLayer = true;
+        restorer.DoNotRestore();
+      }
+    }
   }
 
   if (!ExpectSymbol(';', true)) {
@@ -4454,10 +4546,15 @@ CSSParserImpl::ParseImportRule(RuleAppendFunc aAppendFunc, void* aData)
     NS_ASSERTION(media->Length() != 0, "media list must be nonempty");
   }
 
-  // FIXME: Layer functions inside @import declarations are treated as an error.
-  nsAutoString layerName;
-
-  ProcessImport(url, media, layerName, aAppendFunc, aData, linenum, colnum);
+  ProcessImport(url,
+                media,
+                layerName,
+                layerPath,
+                isAnonymousLayer,
+                aAppendFunc,
+                aData,
+                linenum,
+                colnum);
   return true;
 }
 
@@ -4465,15 +4562,20 @@ void
 CSSParserImpl::ProcessImport(const nsString& aURLSpec,
                              nsMediaList* aMedia,
                              const nsString& aLayerName,
+                             nsTArray<nsString>& aLayerPath,
+                             const bool aIsAnonymousLayer,
                              RuleAppendFunc aAppendFunc,
                              void* aData,
                              uint32_t aLineNumber,
                              uint32_t aColumnNumber)
 {
-  RefPtr<css::ImportRule> rule = new css::ImportRule(aMedia, aURLSpec,
-                                                       aLayerName,
-                                                       aLineNumber,
-                                                       aColumnNumber);
+  RefPtr<css::ImportRule> rule = new css::ImportRule(aMedia,
+                                                     aURLSpec,
+                                                     aLayerName,
+                                                     aLayerPath,
+                                                     aIsAnonymousLayer,
+                                                     aLineNumber,
+                                                     aColumnNumber);
   (*aAppendFunc)(rule, aData);
 
   // Diagnose bad URIs even if we don't have a child loader.
@@ -6366,6 +6468,10 @@ CSSParserImpl::ParseLayerRule(RuleAppendFunc aAppendFunc, void* aProcessData)
       new CSSLayerStatementRule(nameList, pathList, linenum, colnum);
     (*aAppendFunc)(rule, aProcessData);
     return true;
+  }
+
+  if (mSection <= eCSSSection_Import) {
+    mParsedLayerBlockRuleBeforeGeneral = true;
   }
 
   UngetToken();
