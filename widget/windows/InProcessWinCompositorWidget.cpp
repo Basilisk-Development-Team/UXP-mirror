@@ -4,6 +4,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include "InProcessWinCompositorWidget.h"
+#include "mozilla/VsyncDispatcher.h"
 #include "nsWindow.h"
 
 namespace mozilla {

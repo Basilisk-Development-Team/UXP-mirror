@@ -1932,16 +1932,6 @@ interface nsIDOMWindowUtils : nsISupports {
    */
   void forceReflowInterrupt();
 
-  /**
-   * Terminate the GPU process. Used for testing GPU process restarts.
-   */
-  void terminateGPUProcess();
-
-  /**
-    * Returns the GPU process pid, or -1 if there is no GPU process.
-    */
-  readonly attribute int32_t gpuProcessPid;
-
   const long MOUSE_BUTTONS_NO_BUTTON = 0x00;
   const long MOUSE_BUTTONS_LEFT_BUTTON = 0x01;
   const long MOUSE_BUTTONS_RIGHT_BUTTON = 0x02;

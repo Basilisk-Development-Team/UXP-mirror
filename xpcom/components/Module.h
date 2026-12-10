@@ -43,14 +43,7 @@ struct Module
   {
     ANY_PROCESS          = 0x0,
     MAIN_PROCESS_ONLY    = 0x1,
-    CONTENT_PROCESS_ONLY = 0x2,
-
-    /**
-     * By default, modules are not loaded in the GPU process, even if
-     * ANY_PROCESS is specified. This flag enables a module in the
-     * GPU process.
-     */
-    ALLOW_IN_GPU_PROCESS = 0x4
+    CONTENT_PROCESS_ONLY = 0x2
   };
 
   /**

@@ -8,9 +8,9 @@
 namespace mozilla {
 namespace widget {
 
-// Platforms with no OOP compositor process support use
+// Platforms without a platform-specific CompositorWidget use
 // InProcessCompositorWidget by default.
-#if !defined(MOZ_WIDGET_SUPPORTS_OOP_COMPOSITING)
+#if !defined(XP_WIN) && !defined(MOZ_X11)
 /* static */ RefPtr<CompositorWidget>
 CompositorWidget::CreateLocal(const CompositorWidgetInitData& aInitData, nsIWidget* aWidget)
 {

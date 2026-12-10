@@ -150,14 +150,12 @@ public:
   bool
   RecvInitRendering(
     Endpoint<PCompositorBridgeChild>&& aCompositor,
-    Endpoint<PImageBridgeChild>&& aImageBridge,
-    Endpoint<PVideoDecoderManagerChild>&& aVideoManager) override;
+    Endpoint<PImageBridgeChild>&& aImageBridge) override;
 
   bool
   RecvReinitRendering(
     Endpoint<PCompositorBridgeChild>&& aCompositor,
-    Endpoint<PImageBridgeChild>&& aImageBridge,
-    Endpoint<PVideoDecoderManagerChild>&& aVideoManager) override;
+    Endpoint<PImageBridgeChild>&& aImageBridge) override;
 
   PProcessHangMonitorChild*
   AllocPProcessHangMonitorChild(Transport* aTransport,
@@ -565,16 +563,6 @@ public:
   bool
   SendGetA11yContentId();
 #endif // defined(XP_WIN) && defined(ACCESSIBILITY)
-
-  /**
-   * Helper function for protocols that use the GPU process when available.
-   * Overrides FatalError to just be a warning when communicating with the
-   * GPU process since we don't want to crash the content process when the
-   * GPU process crashes.
-   */
-  static void FatalErrorIfNotUsingGPUProcess(const char* const aProtocolName,
-                                             const char* const aErrorMsg,
-                                             base::ProcessId aOtherPid);
 
 private:
   static void ForceKillTimerCallback(nsITimer* aTimer, void* aClosure);

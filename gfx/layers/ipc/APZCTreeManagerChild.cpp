@@ -8,23 +8,12 @@
 #include "InputData.h"                  // for InputData
 #include "mozilla/dom/TabParent.h"      // for TabParent
 #include "mozilla/layers/APZCCallbackHelper.h" // for APZCCallbackHelper
-#include "mozilla/layers/RemoteCompositorSession.h" // for RemoteCompositorSession
 
 namespace mozilla {
 namespace layers {
 
 APZCTreeManagerChild::APZCTreeManagerChild()
-  : mCompositorSession(nullptr)
 {
-}
-
-void
-APZCTreeManagerChild::SetCompositorSession(RemoteCompositorSession* aSession)
-{
-  // Exactly one of mCompositorSession and aSession must be null (i.e. either
-  // we're setting mCompositorSession or we're clearing it).
-  MOZ_ASSERT(!mCompositorSession ^ !aSession);
-  mCompositorSession = aSession;
 }
 
 nsEventStatus
@@ -227,13 +216,6 @@ APZCTreeManagerChild::RecvHandleTap(const TapType& aType,
                                     const uint64_t& aInputBlockId)
 {
   MOZ_ASSERT(XRE_IsParentProcess());
-  if (mCompositorSession &&
-      mCompositorSession->RootLayerTreeId() == aGuid.mLayersId &&
-      mCompositorSession->GetContentController()) {
-    mCompositorSession->GetContentController()->HandleTap(aType, aPoint,
-        aModifiers, aGuid, aInputBlockId);
-    return true;
-  }
   dom::TabParent* tab = dom::TabParent::GetTabParentFromLayersId(aGuid.mLayersId);
   if (tab) {
     tab->SendHandleTap(aType, aPoint, aModifiers, aGuid, aInputBlockId);
@@ -254,10 +236,6 @@ APZCTreeManagerChild::RecvNotifyPinchGesture(const PinchGestureType& aType,
 
   // We want to handle it in this process regardless of what the target guid
   // of the pinch is. This may change in the future.
-  if (mCompositorSession &&
-      mCompositorSession->GetWidget()) {
-    APZCCallbackHelper::NotifyPinchGesture(aType, aSpanChange, aModifiers, mCompositorSession->GetWidget());
-  }
   return true;
 }
 

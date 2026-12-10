@@ -10,8 +10,6 @@
 #include "mozilla/Preferences.h"
 #include "mozilla/Unused.h"
 #include "mozilla/gfx/Logging.h"
-#include "mozilla/gfx/GPUChild.h"
-#include "mozilla/gfx/GPUProcessManager.h"
 
 using namespace mozilla;
 
@@ -73,13 +71,6 @@ void gfxPrefs::AssertMainThread()
 void
 gfxPrefs::Pref::OnChange()
 {
-  if (auto gpm = gfx::GPUProcessManager::Get()) {
-    if (gfx::GPUChild* gpu = gpm->GetGPUChild()) {
-      GfxPrefValue value;
-      GetLiveValue(&value);
-      Unused << gpu->SendUpdatePref(gfx::GfxPrefSetting(mIndex, value));
-    }
-  }
   FireChangeCallback();
 }
 
@@ -224,44 +215,4 @@ void gfxPrefs::UnwatchChanges(const char* aPrefname, Pref* aPref)
   if (IsPrefsServiceAvailable()) {
     Preferences::UnregisterCallback(OnGfxPrefChanged, aPrefname, aPref, Preferences::ExactMatch);
   }
-}
-
-void gfxPrefs::CopyPrefValue(const bool* aValue, GfxPrefValue* aOutValue)
-{
-  *aOutValue = *aValue;
-}
-
-void gfxPrefs::CopyPrefValue(const int32_t* aValue, GfxPrefValue* aOutValue)
-{
-  *aOutValue = *aValue;
-}
-
-void gfxPrefs::CopyPrefValue(const uint32_t* aValue, GfxPrefValue* aOutValue)
-{
-  *aOutValue = *aValue;
-}
-
-void gfxPrefs::CopyPrefValue(const float* aValue, GfxPrefValue* aOutValue)
-{
-  *aOutValue = *aValue;
-}
-
-void gfxPrefs::CopyPrefValue(const GfxPrefValue* aValue, bool* aOutValue)
-{
-  *aOutValue = aValue->get_bool();
-}
-
-void gfxPrefs::CopyPrefValue(const GfxPrefValue* aValue, int32_t* aOutValue)
-{
-  *aOutValue = aValue->get_int32_t();
-}
-
-void gfxPrefs::CopyPrefValue(const GfxPrefValue* aValue, uint32_t* aOutValue)
-{
-  *aOutValue = aValue->get_uint32_t();
-}
-
-void gfxPrefs::CopyPrefValue(const GfxPrefValue* aValue, float* aOutValue)
-{
-  *aOutValue = aValue->get_float();
 }

@@ -39,19 +39,6 @@ class CompositorWidgetInitData;
 // here.
 class CompositorWidgetDelegate;
 
-// Platforms that support out-of-process widgets.
-#if defined(XP_WIN) || defined(MOZ_X11)
-// CompositorWidgetParent should implement CompositorWidget and
-// PCompositorWidgetParent.
-class CompositorWidgetParent;
-
-// CompositorWidgetChild should implement CompositorWidgetDelegate and
-// PCompositorWidgetChild.
-class CompositorWidgetChild;
-
-# define MOZ_WIDGET_SUPPORTS_OOP_COMPOSITING
-#endif
-
 class WidgetRenderingContext
 {
 public:

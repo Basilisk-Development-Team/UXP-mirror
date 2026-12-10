@@ -39,9 +39,6 @@ CrashService.prototype = Object.freeze({
       processType = Services.crashmanager.PROCESS_TYPE_GMPLUGIN;
       break;
 #endif
-    case Ci.nsICrashService.PROCESS_TYPE_GPU:
-      processType = Services.crashmanager.PROCESS_TYPE_GPU;
-      break;
     default:
       throw new Error("Unrecognized PROCESS_TYPE: " + processType);
     }

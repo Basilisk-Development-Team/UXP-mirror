@@ -20,7 +20,6 @@
 #include "mozilla/layers/TextureClient.h"// for TextureClient
 #include "mozilla/layers/TextureClientPool.h"// for TextureClientPool
 #include "mozilla/gfx/gfxVars.h"
-#include "mozilla/gfx/GPUProcessManager.h"
 #include "mozilla/gfx/Logging.h"
 #include "mozilla/mozalloc.h"           // for operator new, etc
 #include "nsAutoPtr.h"
@@ -39,15 +38,11 @@
 #include "WinUtils.h"
 #endif
 #include "mozilla/widget/CompositorWidget.h"
-#ifdef MOZ_WIDGET_SUPPORTS_OOP_COMPOSITING
-# include "mozilla/widget/CompositorWidgetChild.h"
-#endif
 #include "VsyncSource.h"
 
 using mozilla::layers::LayerTransactionChild;
 using mozilla::dom::TabChildBase;
 using mozilla::Unused;
-using mozilla::gfx::GPUProcessManager;
 
 namespace mozilla {
 namespace layers {
@@ -251,20 +246,6 @@ CompositorBridgeChild::InitSameProcess(widget::CompositorWidget* aWidget,
   InitIPDL();
   mCompositorBridgeParent->InitSameProcess(aWidget, aLayerTreeId, aUseAPZ);
   return mCompositorBridgeParent;
-}
-
-/* static */ RefPtr<CompositorBridgeChild>
-CompositorBridgeChild::CreateRemote(const uint64_t& aProcessToken,
-                                    LayerManager* aLayerManager,
-                                    Endpoint<PCompositorBridgeChild>&& aEndpoint)
-{
-  RefPtr<CompositorBridgeChild> child = new CompositorBridgeChild(aLayerManager);
-  if (!aEndpoint.Bind(child)) {
-    return nullptr;
-  }
-  child->InitIPDL();
-  child->mProcessToken = aProcessToken;
-  return child;
 }
 
 void
@@ -603,7 +584,6 @@ CompositorBridgeChild::ActorDestroy(ActorDestroyReason aWhy)
   mCanSend = false;
 
   if (mProcessToken && XRE_IsParentProcess()) {
-    GPUProcessManager::Get()->NotifyRemoteActorDestroyed(mProcessToken);
   }
 }
 
@@ -1037,25 +1017,6 @@ CompositorBridgeChild::DeallocShmem(ipc::Shmem& aShmem)
   return PCompositorBridgeChild::DeallocShmem(aShmem);
 }
 
-widget::PCompositorWidgetChild*
-CompositorBridgeChild::AllocPCompositorWidgetChild(const CompositorWidgetInitData& aInitData)
-{
-  // We send the constructor manually.
-  MOZ_CRASH("Should not be called");
-  return nullptr;
-}
-
-bool
-CompositorBridgeChild::DeallocPCompositorWidgetChild(PCompositorWidgetChild* aActor)
-{
-#ifdef MOZ_WIDGET_SUPPORTS_OOP_COMPOSITING
-  delete aActor;
-  return true;
-#else
-  return false;
-#endif
-}
-
 RefPtr<IAPZCTreeManager>
 CompositorBridgeChild::GetAPZCTreeManager(uint64_t aLayerTreeId)
 {
@@ -1123,7 +1084,7 @@ CompositorBridgeChild::WillEndTransaction()
 void
 CompositorBridgeChild::HandleFatalError(const char* aName, const char* aMsg) const
 {
-  dom::ContentChild::FatalErrorIfNotUsingGPUProcess(aName, aMsg, OtherPid());
+  mozilla::ipc::FatalError(aName, aMsg, false);
 }
 
 } // namespace layers

@@ -1628,7 +1628,7 @@ NS_IMETHODIMP LayerScopeWebSocketManager::SocketListener::OnSocketAccepted(
 void
 LayerScope::Init()
 {
-    if (!gfxPrefs::LayerScopeEnabled() || XRE_IsGPUProcess()) {
+    if (!gfxPrefs::LayerScopeEnabled()) {
         return;
     }
 

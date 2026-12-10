@@ -133,9 +133,6 @@ this.CrashManager.prototype = Object.freeze({
   PROCESS_TYPE_GMPLUGIN: "gmplugin",
 #endif
 
-  // A crash in the GPU process.
-  PROCESS_TYPE_GPU: "gpu",
-
   // A real crash.
   CRASH_TYPE_CRASH: "crash",
 

@@ -56,7 +56,6 @@
 #include "mozilla/dom/time/DateCacheCleaner.h"
 #include "mozilla/embedding/printingui/PrintingParent.h"
 #include "mozilla/gfx/gfxVars.h"
-#include "mozilla/gfx/GPUProcessManager.h"
 #include "mozilla/hal_sandbox/PHalParent.h"
 #include "mozilla/ipc/BackgroundChild.h"
 #include "mozilla/ipc/BackgroundParent.h"
@@ -1264,15 +1263,13 @@ ContentParent::AllocateLayerTreeId(ContentParent* aContent,
                                    TabParent* aTopLevel, const TabId& aTabId,
                                    uint64_t* aId)
 {
-  GPUProcessManager* gpu = GPUProcessManager::Get();
-
-  *aId = gpu->AllocateLayerTreeId();
+  *aId = layers::CompositorBridgeParent::AllocateLayerTreeId();
 
   if (!aContent || !aTopLevel) {
     return false;
   }
 
-  gpu->MapLayerTreeId(*aId, aContent->OtherPid());
+  layers::CompositorBridgeParent::MapLayerTreeId(*aId, aContent->OtherPid());
 
   if (!gfxPlatform::AsyncPanZoomEnabled()) {
     return true;
@@ -1310,15 +1307,13 @@ ContentParent::RecvAllocateLayerTreeId(const ContentParentId& aCpId,
 bool
 ContentParent::RecvDeallocateLayerTreeId(const uint64_t& aId)
 {
-  GPUProcessManager* gpu = GPUProcessManager::Get();
-
-  if (!gpu->IsLayerTreeIdMapped(aId, OtherPid()))
+  if (!layers::CompositorBridgeParent::IsLayerTreeIdMapped(aId, OtherPid()))
   {
     // You can't deallocate layer tree ids that you didn't allocate
     KillHard("DeallocateLayerTreeId");
   }
 
-  gpu->UnmapLayerTreeId(aId, OtherPid());
+  layers::CompositorBridgeParent::UnmapLayerTreeId(aId, OtherPid());
 
   return true;
 }
@@ -1393,11 +1388,6 @@ ContentParent::ActorDestroy(ActorDestroyReason why)
   // remove the global remote preferences observers
   Preferences::RemoveObserver(this, "");
   gfxVars::RemoveReceiver(this);
-
-  if (GPUProcessManager* gpu = GPUProcessManager::Get()) {
-    // Note: the manager could have shutdown already.
-    gpu->RemoveListener(this);
-  }
 
   RecvRemoveGeolocationListener();
 
@@ -1738,25 +1728,18 @@ ContentParent::InitInternal(ProcessPriority aInitialPriority,
     // on demand.)
     bool useOffMainThreadCompositing = !!CompositorThreadHolder::Loop();
     if (useOffMainThreadCompositing) {
-      GPUProcessManager* gpm = GPUProcessManager::Get();
-
       Endpoint<PCompositorBridgeChild> compositor;
       Endpoint<PImageBridgeChild> imageBridge;
-      Endpoint<PVideoDecoderManagerChild> videoManager;
 
-      DebugOnly<bool> opened = gpm->CreateContentBridges(
+      DebugOnly<bool> opened = layers::CompositorBridgeParent::CreateContentBridges(
         OtherPid(),
         &compositor,
-        &imageBridge,
-        &videoManager);
+        &imageBridge);
       MOZ_ASSERT(opened);
 
       Unused << SendInitRendering(
         Move(compositor),
-        Move(imageBridge),
-        Move(videoManager));
-
-      gpm->AddListener(this);
+        Move(imageBridge));
     }
   }
 
@@ -1847,28 +1830,6 @@ ContentParent::RecvGetGfxVars(InfallibleTArray<GfxVarUpdate>* aVars)
   // updates.
   gfxVars::AddReceiver(this);
   return true;
-}
-
-void
-ContentParent::OnCompositorUnexpectedShutdown()
-{
-  GPUProcessManager* gpm = GPUProcessManager::Get();
-
-  Endpoint<PCompositorBridgeChild> compositor;
-  Endpoint<PImageBridgeChild> imageBridge;
-  Endpoint<PVideoDecoderManagerChild> videoManager;
-
-  DebugOnly<bool> opened = gpm->CreateContentBridges(
-    OtherPid(),
-    &compositor,
-    &imageBridge,
-    &videoManager);
-  MOZ_ASSERT(opened);
-
-  Unused << SendReinitRendering(
-    Move(compositor),
-    Move(imageBridge),
-    Move(videoManager));
 }
 
 void

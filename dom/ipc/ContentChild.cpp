@@ -23,7 +23,6 @@
 #include "mozilla/docshell/OfflineCacheUpdateChild.h"
 #include "mozilla/dom/ContentBridgeChild.h"
 #include "mozilla/dom/ContentBridgeParent.h"
-#include "mozilla/dom/VideoDecoderManagerChild.h"
 #include "mozilla/dom/ContentParent.h"
 #include "mozilla/dom/DataTransfer.h"
 #include "mozilla/dom/DOMStorageIPC.h"
@@ -1143,8 +1142,7 @@ ContentChild::RecvGMPsChanged(nsTArray<GMPCapabilityData>&& capabilities)
 
 bool
 ContentChild::RecvInitRendering(Endpoint<PCompositorBridgeChild>&& aCompositor,
-                                Endpoint<PImageBridgeChild>&& aImageBridge,
-                                Endpoint<PVideoDecoderManagerChild>&& aVideoManager)
+                                Endpoint<PImageBridgeChild>&& aImageBridge)
 {
   if (!CompositorBridgeChild::InitForContent(Move(aCompositor))) {
     return false;
@@ -1152,14 +1150,12 @@ ContentChild::RecvInitRendering(Endpoint<PCompositorBridgeChild>&& aCompositor,
   if (!ImageBridgeChild::InitForContent(Move(aImageBridge))) {
     return false;
   }
-  VideoDecoderManagerChild::InitForContent(Move(aVideoManager));
   return true;
 }
 
 bool
 ContentChild::RecvReinitRendering(Endpoint<PCompositorBridgeChild>&& aCompositor,
-                                  Endpoint<PImageBridgeChild>&& aImageBridge,
-                                  Endpoint<PVideoDecoderManagerChild>&& aVideoManager)
+                                  Endpoint<PImageBridgeChild>&& aImageBridge)
 {
   nsTArray<RefPtr<TabChild>> tabs = TabChild::GetAll();
 
@@ -1185,7 +1181,6 @@ ContentChild::RecvReinitRendering(Endpoint<PCompositorBridgeChild>&& aCompositor
     }
   }
 
-  VideoDecoderManagerChild::InitForContent(Move(aVideoManager));
   return true;
 }
 
@@ -2782,27 +2777,6 @@ ContentChild::RecvGetFilesResponse(const nsID& aUUID,
   }
 
   return true;
-}
-
-/* static */ void
-ContentChild::FatalErrorIfNotUsingGPUProcess(const char* const aProtocolName,
-                                             const char* const aErrorMsg,
-                                             base::ProcessId aOtherPid)
-{
-  // If we're communicating with the same process or the UI process then we
-  // want to crash normally. Otherwise we want to just warn as the other end
-  // must be the GPU process and it crashing shouldn't be fatal for us.
-  if (aOtherPid == base::GetCurrentProcId() ||
-      (GetSingleton() && GetSingleton()->OtherPid() == aOtherPid)) {
-    mozilla::ipc::FatalError(aProtocolName, aErrorMsg, false);
-  } else {
-    nsAutoCString formattedMessage("IPDL error [");
-    formattedMessage.AppendASCII(aProtocolName);
-    formattedMessage.AppendLiteral("]: \"");
-    formattedMessage.AppendASCII(aErrorMsg);
-    formattedMessage.AppendLiteral("\".");
-    NS_WARNING(formattedMessage.get());
-  }
 }
 
 } // namespace dom
