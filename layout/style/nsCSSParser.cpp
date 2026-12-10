@@ -1457,6 +1457,7 @@ protected:
   bool ParseAlignJustifySelf(nsCSSPropertyID aPropID);
   // parsing 'align/justify-content' from the css-align spec
   bool ParseAlignJustifyContent(nsCSSPropertyID aPropID);
+  bool ParseColorScheme();
   bool ParsePlaceContent();
   bool ParsePlaceItems();
   bool ParsePlaceSelf();
@@ -1622,6 +1623,8 @@ protected:
                       const nsCSSPropertyID aPropIDs[], int32_t aNumIDs);
 
   CSSParseResult ParseColor(nsCSSValue& aValue);
+  CSSParseResult ParseLightDarkColor(nsCSSValue& aValue);
+  CSSParseResult ParseLightDarkImage(nsCSSValue& aValue, uint32_t aVariantMask);
   CSSParseResult ParseColorMixPercentage(float& aWeight);
 
   template<typename ComponentType>
@@ -8637,6 +8640,66 @@ CSSParserImpl::ParseColorMixPercentage(float& aWeight)
 }
 
 CSSParseResult
+CSSParserImpl::ParseLightDarkColor(nsCSSValue& aValue)
+{
+  nsCSSValue lightVal;
+  if (ParseColor(lightVal) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(',', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  nsCSSValue darkVal;
+  if (ParseColor(darkVal) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(')', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  RefPtr<nsCSSValue::Array> arr = nsCSSValue::Array::Create(2);
+  arr->Item(0) = lightVal;
+  arr->Item(1) = darkVal;
+  aValue.SetArrayValue(arr, eCSSUnit_LightDark);
+  return CSSParseResult::Ok;
+}
+
+CSSParseResult
+CSSParserImpl::ParseLightDarkImage(nsCSSValue& aValue, uint32_t aVariantMask)
+{
+  uint32_t imageMask =
+    (aVariantMask & (VARIANT_URL | VARIANT_GRADIENT |
+                     VARIANT_IMAGE_RECT | VARIANT_ELEMENT)) |
+    VARIANT_NONE;
+  nsCSSValue lightVal;
+  if (ParseVariant(lightVal, imageMask, nullptr) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(',', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  nsCSSValue darkVal;
+  if (ParseVariant(darkVal, imageMask, nullptr) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(')', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  RefPtr<nsCSSValue::Array> arr = nsCSSValue::Array::Create(2);
+  arr->Item(0) = lightVal;
+  arr->Item(1) = darkVal;
+  aValue.SetArrayValue(arr, eCSSUnit_LightDark);
+  return CSSParseResult::Ok;
+}
+
+CSSParseResult
 CSSParserImpl::ParseColor(nsCSSValue& aValue)
 {
   if (!GetToken(true)) {
@@ -8691,6 +8754,9 @@ CSSParserImpl::ParseColor(nsCSSValue& aValue)
       break;
     case eCSSToken_Function: {
       // check for color-mix function
+      if (mToken.mIdent.LowerCaseEqualsLiteral("light-dark")) {
+        return ParseLightDarkColor(aValue);
+      }
       if (mToken.mIdent.LowerCaseEqualsLiteral("color-mix")) {
         // parse color-mix function
         if (!GetToken(true)) {
@@ -10137,6 +10203,27 @@ CSSParserImpl::ParseVariant(nsCSSValue& aValue,
       return CSSParseResult::Error;
     }
     return CSSParseResult::Ok;
+  }
+  if (eCSSToken_Function == tk->mType &&
+      tk->mIdent.LowerCaseEqualsLiteral("light-dark")) {
+    bool allowColor = (aVariantMask & VARIANT_COLOR) != 0;
+    bool allowImage = (aVariantMask & (VARIANT_URL | VARIANT_GRADIENT |
+                                       VARIANT_IMAGE_RECT | VARIANT_ELEMENT)) != 0;
+    if (allowColor && allowImage) {
+      CSSParserInputState state;
+      SaveInputState(state);
+      if (ParseLightDarkColor(aValue) == CSSParseResult::Ok) {
+        return CSSParseResult::Ok;
+      }
+      RestoreSavedInputState(state);
+      return ParseLightDarkImage(aValue, aVariantMask);
+    }
+    if (allowColor) {
+      return ParseLightDarkColor(aValue);
+    }
+    if (allowImage) {
+      return ParseLightDarkImage(aValue, aVariantMask);
+    }
   }
   if ((aVariantMask & VARIANT_COLOR) != 0) {
     if (mHashlessColorQuirk || // NONSTANDARD: Nav interprets 'xxyyzz' values even without '#' prefix
@@ -14059,9 +14146,88 @@ CSSParserImpl::ParseProperty(nsCSSPropertyID aPropID)
 }
 
 bool
+CSSParserImpl::ParseColorScheme()
+{
+  nsCSSValue val;
+  if (ParseVariant(val, VARIANT_INHERIT, nullptr) == CSSParseResult::Ok) {
+    if (!ExpectEndProperty()) {
+      return false;
+    }
+    AppendValue(eCSSProperty_color_scheme, val);
+    return true;
+  }
+
+  uint8_t scheme = NS_STYLE_COLOR_SCHEME_NORMAL;
+  bool sawNormal = false;
+  bool sawOnly = false;
+  bool onlyAfter = false;
+  uint32_t itemCount = 0;
+
+  while (GetToken(true)) {
+    if (mToken.mType != eCSSToken_Ident) {
+      UngetToken();
+      break;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("normal")) {
+      if (sawNormal || sawOnly || itemCount > 0) {
+        return false;
+      }
+      sawNormal = true;
+      break;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("only")) {
+      if (sawOnly) {
+        return false;
+      }
+      sawOnly = true;
+      if (itemCount > 0) {
+        onlyAfter = true;
+      }
+      continue;
+    }
+    if (onlyAfter) {
+      return false;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("inherit") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("initial") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("unset") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("revert") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("revert-layer") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("default")) {
+      return false;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("light")) {
+      scheme |= NS_STYLE_COLOR_SCHEME_LIGHT;
+    } else if (mToken.mIdent.LowerCaseEqualsLiteral("dark")) {
+      if (!(scheme & NS_STYLE_COLOR_SCHEME_LIGHT) &&
+          !(scheme & NS_STYLE_COLOR_SCHEME_DARK)) {
+        scheme |= NS_STYLE_COLOR_SCHEME_DARK_FIRST;
+      }
+      scheme |= NS_STYLE_COLOR_SCHEME_DARK;
+    }
+    ++itemCount;
+  }
+
+  if (!sawNormal && itemCount == 0) {
+    return false;
+  }
+  if (!ExpectEndProperty()) {
+    return false;
+  }
+  if (!sawNormal && sawOnly) {
+    scheme |= NS_STYLE_COLOR_SCHEME_ONLY;
+  }
+  val.SetIntValue(int32_t(scheme), eCSSUnit_Enumerated);
+  AppendValue(eCSSProperty_color_scheme, val);
+  return true;
+}
+
+bool
 CSSParserImpl::ParsePropertyByFunction(nsCSSPropertyID aPropID)
 {
   switch (aPropID) {  // handle shorthand or multiple properties
+  case eCSSProperty_color_scheme:
+    return ParseColorScheme();
   case eCSSProperty_place_content:
     return ParsePlaceContent();
   case eCSSProperty_place_items:
