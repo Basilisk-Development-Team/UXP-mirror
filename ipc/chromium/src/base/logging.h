@@ -9,6 +9,10 @@
 #include <string>
 #include <cstring>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "base/basictypes.h"
 #include "mozilla/Logging.h"
 
@@ -125,5 +129,13 @@ const mozilla::EmptyLog& operator <<(const mozilla::EmptyLog& log, const T&)
 #define DCHECK_LT(v1, v2) DCHECK((v1) < (v2))
 #define DCHECK_GE(v1, v2) DCHECK((v1) >= (v2))
 #define DCHECK_GT(v1, v2) DCHECK((v1) > (v2))
+
+#ifdef _WIN32
+// WORKAROUND: Explicitly ensure Windows SDK DWORD is used in mozilla namespace
+// context to avoid ambiguity with potential Windows header inclusions.
+namespace mozilla {
+using ::DWORD;
+}
+#endif
 
 #endif  // BASE_LOGGING_H_

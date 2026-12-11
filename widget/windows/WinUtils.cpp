@@ -7,6 +7,7 @@
 
 #include <knownfolders.h>
 #include <winioctl.h>
+#include <winternl.h>
 #include <winuser.h>
 #include <psapi.h>
 
