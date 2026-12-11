@@ -60,7 +60,7 @@
 #include "mozilla/layers/APZCCallbackHelper.h"
 #include "mozilla/dom/ContentChild.h"
 #include "mozilla/dom/TabParent.h"
-#include "mozilla/gfx/GPUProcessManager.h"
+#include "mozilla/layers/CompositorBridgeParent.h"
 #include "mozilla/Move.h"
 #include "mozilla/Services.h"
 #include "mozilla/Sprintf.h"
@@ -1319,8 +1319,7 @@ void nsBaseWidget::CreateCompositor(int aWidth, int aHeight)
 
   bool useAPZ = UseAPZ();
 
-  gfx::GPUProcessManager* gpu = gfx::GPUProcessManager::Get();
-  mCompositorSession = gpu->CreateTopLevelCompositor(
+  mCompositorSession = layers::CompositorBridgeParent::CreateTopLevelCompositor(
     this,
     lm,
     GetDefaultScale(),
@@ -1394,12 +1393,6 @@ void nsBaseWidget::CreateCompositor(int aWidth, int aHeight)
   if (getCompositorFromThisWindow) {
     gfxPlatform::GetPlatform()->NotifyCompositorCreated(mLayerManager->GetCompositorBackendType());
   }
-}
-
-void nsBaseWidget::NotifyRemoteCompositorSessionLost(CompositorSession* aSession)
-{
-  MOZ_ASSERT(aSession == mCompositorSession);
-  DestroyLayerManager();
 }
 
 bool nsBaseWidget::ShouldUseOffMainThreadCompositing()

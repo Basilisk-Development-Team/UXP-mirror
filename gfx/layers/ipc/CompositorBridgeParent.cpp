@@ -3,6 +3,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include "mozilla/layers/CompositorSession.h"
+#include "mozilla/layers/ImageBridgeChild.h"
+#include "mozilla/layers/ImageBridgeParent.h"
+#include "mozilla/layers/LayerTreeOwnerTracker.h"
 #include "mozilla/layers/CompositorBridgeParent.h"
 #include <stdio.h>                      // for fprintf, stdout
 #include <stdint.h>                     // for uint64_t
@@ -75,9 +79,6 @@
 #include "VsyncSource.h"
 #endif
 #include "mozilla/widget/CompositorWidget.h"
-#ifdef MOZ_WIDGET_SUPPORTS_OOP_COMPOSITING
-# include "mozilla/widget/CompositorWidgetParent.h"
-#endif
 
 #include "LayerScope.h"
 
@@ -314,7 +315,7 @@ CompositorVsyncScheduler::CompositorVsyncScheduler(CompositorBridgeParent* aComp
   , mSetNeedsCompositeMonitor("SetNeedsCompositeMonitor")
   , mSetNeedsCompositeTask(nullptr)
 {
-  MOZ_ASSERT(NS_IsMainThread() || XRE_GetProcessType() == GeckoProcessType_GPU);
+  MOZ_ASSERT(NS_IsMainThread());
   mVsyncObserver = new Observer(this);
 
   // mAsapScheduling is set on the main thread during init,
@@ -419,7 +420,6 @@ CompositorVsyncScheduler::NotifyVsync(TimeStamp aVsyncTimestamp)
   // Called from the vsync dispatch thread. When in the GPU Process, that's
   // the same as the compositor thread.
   MOZ_ASSERT_IF(XRE_IsParentProcess(), !CompositorThreadHolder::IsInCompositorThread());
-  MOZ_ASSERT_IF(XRE_GetProcessType() == GeckoProcessType_GPU, CompositorThreadHolder::IsInCompositorThread());
   MOZ_ASSERT(!NS_IsMainThread());
   PostCompositeTask(aVsyncTimestamp);
   return true;
@@ -1676,7 +1676,6 @@ CompositorBridgeParent* CompositorBridgeParent::RemoveCompositor(uint64_t id)
 void
 CompositorBridgeParent::NotifyVsync(const TimeStamp& aTimeStamp, const uint64_t& aLayersId)
 {
-  MOZ_ASSERT(XRE_GetProcessType() == GeckoProcessType_GPU);
   MOZ_ASSERT(CompositorThreadHolder::IsInCompositorThread());
 
   MonitorAutoLock lock(*sIndirectLayerTreesLock);
@@ -1758,6 +1757,94 @@ EraseLayerState(uint64_t aId)
 
     sIndirectLayerTrees.erase(iter);
   }
+}
+
+static uint64_t sNextLayerTreeId = 0;
+
+/*static*/ uint64_t
+CompositorBridgeParent::AllocateLayerTreeId()
+{
+  MOZ_ASSERT(NS_IsMainThread());
+  return ++sNextLayerTreeId;
+}
+
+/*static*/ void
+CompositorBridgeParent::MapLayerTreeId(uint64_t aLayersId, base::ProcessId aOwningId)
+{
+  LayerTreeOwnerTracker::Get()->Map(aLayersId, aOwningId);
+}
+
+/*static*/ void
+CompositorBridgeParent::UnmapLayerTreeId(uint64_t aLayersId, base::ProcessId aOwningId)
+{
+  LayerTreeOwnerTracker::Get()->Unmap(aLayersId, aOwningId);
+  DeallocateLayerTreeId(aLayersId);
+}
+
+/*static*/ bool
+CompositorBridgeParent::IsLayerTreeIdMapped(uint64_t aLayersId, base::ProcessId aRequestingId)
+{
+  return LayerTreeOwnerTracker::Get()->IsMapped(aLayersId, aRequestingId);
+}
+
+/*static*/ RefPtr<CompositorSession>
+CompositorBridgeParent::CreateTopLevelCompositor(nsIWidget* aWidget,
+                                                 LayerManager* aLayerManager,
+                                                 CSSToLayoutDeviceScale aScale,
+                                                 bool aUseAPZ,
+                                                 bool aUseExternalSurfaceSize,
+                                                 const gfx::IntSize& aSurfaceSize)
+{
+  uint64_t layerTreeId = AllocateLayerTreeId();
+
+  if (!ImageBridgeChild::GetSingleton()) {
+    ImageBridgeChild::InitSameProcess();
+  }
+
+  return CompositorSession::Create(
+    aWidget,
+    aLayerManager,
+    layerTreeId,
+    aScale,
+    aUseAPZ,
+    aUseExternalSurfaceSize,
+    aSurfaceSize);
+}
+
+/*static*/ bool
+CompositorBridgeParent::CreateContentBridges(base::ProcessId aOtherProcess,
+                                             ipc::Endpoint<PCompositorBridgeChild>* aOutCompositor,
+                                             ipc::Endpoint<PImageBridgeChild>* aOutImageBridge)
+{
+  ipc::Endpoint<PCompositorBridgeParent> compParent;
+  ipc::Endpoint<PCompositorBridgeChild> compChild;
+  nsresult rv = PCompositorBridge::CreateEndpoints(
+    base::GetCurrentProcId(),
+    aOtherProcess,
+    &compParent,
+    &compChild);
+  if (NS_FAILED(rv) || !CreateForContent(Move(compParent))) {
+    return false;
+  }
+
+  if (!ImageBridgeChild::GetSingleton()) {
+    ImageBridgeChild::InitSameProcess();
+  }
+
+  ipc::Endpoint<PImageBridgeParent> imgParent;
+  ipc::Endpoint<PImageBridgeChild> imgChild;
+  rv = PImageBridge::CreateEndpoints(
+    base::GetCurrentProcId(),
+    aOtherProcess,
+    &imgParent,
+    &imgChild);
+  if (NS_FAILED(rv) || !ImageBridgeParent::CreateForContent(Move(imgParent))) {
+    return false;
+  }
+
+  *aOutCompositor = Move(compChild);
+  *aOutImageBridge = Move(imgChild);
+  return true;
 }
 
 /*static*/ void
@@ -1844,38 +1931,6 @@ CompositorBridgeParent::PostInsertVsyncProfilerMarker(TimeStamp aVsyncTimestamp)
     CompositorLoop()->PostTask(
       NewRunnableFunction(InsertVsyncProfilerMarker, aVsyncTimestamp));
   }
-}
-
-widget::PCompositorWidgetParent*
-CompositorBridgeParent::AllocPCompositorWidgetParent(const CompositorWidgetInitData& aInitData)
-{
-#if defined(MOZ_WIDGET_SUPPORTS_OOP_COMPOSITING)
-  if (mWidget) {
-    // Should not create two widgets on the same compositor.
-    return nullptr;
-  }
-
-  widget::CompositorWidgetParent* widget =
-    new widget::CompositorWidgetParent(aInitData);
-  widget->AddRef();
-
-  // Sending the constructor acts as initialization as well.
-  mWidget = widget;
-  return widget;
-#else
-  return nullptr;
-#endif
-}
-
-bool
-CompositorBridgeParent::DeallocPCompositorWidgetParent(PCompositorWidgetParent* aActor)
-{
-#if defined(MOZ_WIDGET_SUPPORTS_OOP_COMPOSITING)
-  static_cast<widget::CompositorWidgetParent*>(aActor)->Release();
-  return true;
-#else
-  return false;
-#endif
 }
 
 bool

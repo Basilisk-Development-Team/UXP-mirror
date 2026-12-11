@@ -104,21 +104,6 @@ ImageBridgeParent::CreateSameProcess()
   return parent;
 }
 
-/* static */ bool
-ImageBridgeParent::CreateForGPUProcess(Endpoint<PImageBridgeParent>&& aEndpoint)
-{
-  MOZ_ASSERT(XRE_GetProcessType() == GeckoProcessType_GPU);
-
-  MessageLoop* loop = CompositorThreadHolder::Loop();
-  RefPtr<ImageBridgeParent> parent = new ImageBridgeParent(loop, aEndpoint.OtherPid());
-
-  loop->PostTask(NewRunnableMethod<Endpoint<PImageBridgeParent>&&>(
-    parent, &ImageBridgeParent::Bind, Move(aEndpoint)));
-
-  sImageBridgeParentSingleton = parent;
-  return true;
-}
-
 void
 ImageBridgeParent::ActorDestroy(ActorDestroyReason aWhy)
 {

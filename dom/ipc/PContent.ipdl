@@ -46,7 +46,6 @@ include protocol PJavaScript;
 include protocol PRemoteSpellcheckEngine;
 include protocol PWebBrowserPersistDocument;
 include protocol PWebrtcGlobal;
-include protocol PVideoDecoderManager;
 include DOMTypes;
 include JavaScriptTypes;
 include InputStreamParams;
@@ -306,16 +305,14 @@ child:
     // Give the content process its endpoints to the compositor.
     async InitRendering(
       Endpoint<PCompositorBridgeChild> compositor,
-      Endpoint<PImageBridgeChild> imageBridge,
-      Endpoint<PVideoDecoderManagerChild> video);
+      Endpoint<PImageBridgeChild> imageBridge);
 
     // Re-create the rendering stack using the given endpoints. This is sent
     // after the compositor process has crashed. The new endpoints may be to a
     // newly launched GPU process, or the compositor thread of the UI process.
     async ReinitRendering(
       Endpoint<PCompositorBridgeChild> compositor,
-      Endpoint<PImageBridgeChild> bridge,
-      Endpoint<PVideoDecoderManagerChild> video);
+      Endpoint<PImageBridgeChild> bridge);
 
     /**
      * Enable system-level sandboxing features, if available.  Can

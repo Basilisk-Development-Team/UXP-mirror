@@ -355,49 +355,46 @@ nsComponentManagerImpl::Init()
     RegisterModule((*sStaticModules)[i], nullptr);
   }
 
-  bool loadChromeManifests = (XRE_GetProcessType() != GeckoProcessType_GPU);
-  if (loadChromeManifests) {
-    // The overall order in which chrome.manifests are expected to be treated
-    // is the following:
-    // - greDir
-    // - greDir's omni.ja
-    // - appDir
-    // - appDir's omni.ja
+  // The overall order in which chrome.manifests are expected to be treated
+  // is the following:
+  // - greDir
+  // - greDir's omni.ja
+  // - appDir
+  // - appDir's omni.ja
 
-    InitializeModuleLocations();
-    ComponentLocation* cl = sModuleLocations->AppendElement();
-    nsCOMPtr<nsIFile> lf = CloneAndAppend(greDir,
-                                          NS_LITERAL_CSTRING("chrome.manifest"));
+  InitializeModuleLocations();
+  ComponentLocation* cl = sModuleLocations->AppendElement();
+  nsCOMPtr<nsIFile> lf = CloneAndAppend(greDir,
+                                        NS_LITERAL_CSTRING("chrome.manifest"));
+  cl->type = NS_APP_LOCATION;
+  cl->location.Init(lf);
+
+  RefPtr<nsZipArchive> greOmnijar =
+    mozilla::Omnijar::GetReader(mozilla::Omnijar::GRE);
+  if (greOmnijar) {
+    cl = sModuleLocations->AppendElement();
     cl->type = NS_APP_LOCATION;
-    cl->location.Init(lf);
-
-    RefPtr<nsZipArchive> greOmnijar =
-      mozilla::Omnijar::GetReader(mozilla::Omnijar::GRE);
-    if (greOmnijar) {
-      cl = sModuleLocations->AppendElement();
-      cl->type = NS_APP_LOCATION;
-      cl->location.Init(greOmnijar, "chrome.manifest");
-    }
-
-    bool equals = false;
-    appDir->Equals(greDir, &equals);
-    if (!equals) {
-      cl = sModuleLocations->AppendElement();
-      cl->type = NS_APP_LOCATION;
-      lf = CloneAndAppend(appDir, NS_LITERAL_CSTRING("chrome.manifest"));
-      cl->location.Init(lf);
-    }
-
-    RefPtr<nsZipArchive> appOmnijar =
-      mozilla::Omnijar::GetReader(mozilla::Omnijar::APP);
-    if (appOmnijar) {
-      cl = sModuleLocations->AppendElement();
-      cl->type = NS_APP_LOCATION;
-      cl->location.Init(appOmnijar, "chrome.manifest");
-    }
-
-    RereadChromeManifests(false);
+    cl->location.Init(greOmnijar, "chrome.manifest");
   }
+
+  bool equals = false;
+  appDir->Equals(greDir, &equals);
+  if (!equals) {
+    cl = sModuleLocations->AppendElement();
+    cl->type = NS_APP_LOCATION;
+    lf = CloneAndAppend(appDir, NS_LITERAL_CSTRING("chrome.manifest"));
+    cl->location.Init(lf);
+  }
+
+  RefPtr<nsZipArchive> appOmnijar =
+    mozilla::Omnijar::GetReader(mozilla::Omnijar::APP);
+  if (appOmnijar) {
+    cl = sModuleLocations->AppendElement();
+    cl->type = NS_APP_LOCATION;
+    cl->location.Init(appOmnijar, "chrome.manifest");
+  }
+
+  RereadChromeManifests(false);
 
   nsCategoryManager::GetSingleton()->SuppressNotifications(false);
 
@@ -435,10 +432,6 @@ static bool
 ProcessSelectorMatches(Module::ProcessSelector aSelector)
 {
   GeckoProcessType type = XRE_GetProcessType();
-  if (type == GeckoProcessType_GPU) {
-    return !!(aSelector & Module::ALLOW_IN_GPU_PROCESS);
-  }
-
   if (aSelector & Module::MAIN_PROCESS_ONLY) {
     return type == GeckoProcessType_Default;
   }

@@ -792,31 +792,6 @@ ImageBridgeChild::InitSameProcess()
   }
 }
 
-/* static */ void
-ImageBridgeChild::InitWithGPUProcess(Endpoint<PImageBridgeChild>&& aEndpoint)
-{
-  MOZ_ASSERT(NS_IsMainThread());
-  MOZ_ASSERT(!sImageBridgeChildSingleton);
-  MOZ_ASSERT(!sImageBridgeChildThread);
-
-  sImageBridgeChildThread = new ImageBridgeThread();
-  if (!sImageBridgeChildThread->IsRunning()) {
-    sImageBridgeChildThread->Start();
-  }
-
-  RefPtr<ImageBridgeChild> child = new ImageBridgeChild();
-
-  MessageLoop* loop = child->GetMessageLoop();
-  loop->PostTask(NewRunnableMethod<Endpoint<PImageBridgeChild>&&>(
-    child, &ImageBridgeChild::Bind, Move(aEndpoint)));
-
-  // Assign this after so other threads can't post messages before we connect to IPDL.
-  {
-    StaticMutexAutoLock lock(sImageBridgeSingletonLock);
-    sImageBridgeChildSingleton = child;
-  }
-}
-
 bool InImageBridgeChildThread()
 {
   return sImageBridgeChildThread &&
@@ -1218,7 +1193,7 @@ ImageBridgeChild::CanSend() const
 void
 ImageBridgeChild::HandleFatalError(const char* aName, const char* aMsg) const
 {
-  dom::ContentChild::FatalErrorIfNotUsingGPUProcess(aName, aMsg, OtherPid());
+  mozilla::ipc::FatalError(aName, aMsg, false);
 }
 
 } // namespace layers

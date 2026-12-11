@@ -12,7 +12,6 @@
 namespace mozilla {
 namespace layers {
 
-class RemoteCompositorSession;
 
 class APZCTreeManagerChild
   : public IAPZCTreeManager
@@ -21,7 +20,6 @@ class APZCTreeManagerChild
 public:
   APZCTreeManagerChild();
 
-  void SetCompositorSession(RemoteCompositorSession* aSession);
 
   nsEventStatus
   ReceiveInputEvent(
@@ -101,7 +99,6 @@ protected:
   ~APZCTreeManagerChild() { }
 
 private:
-  MOZ_NON_OWNING_REF RemoteCompositorSession* mCompositorSession;
 };
 
 } // namespace layers

@@ -47,8 +47,6 @@ class CancelableRunnable;
 
 namespace gfx {
 class DrawTarget;
-class GPUProcessManager;
-class GPUParent;
 } // namespace gfx
 
 namespace ipc {
@@ -67,7 +65,9 @@ class LayerTransactionParent;
 class PAPZParent;
 class CrossProcessCompositorBridgeParent;
 class CompositorThreadHolder;
-class InProcessCompositorSession;
+class CompositorSession;
+class PCompositorBridgeChild;
+class PImageBridgeChild;
 
 struct ScopedLayerTreeRegistration
 {
@@ -235,9 +235,7 @@ class CompositorBridgeParent final : public CompositorBridgeParentBase
 {
   friend class CompositorVsyncScheduler;
   friend class CompositorThreadHolder;
-  friend class InProcessCompositorSession;
-  friend class gfx::GPUProcessManager;
-  friend class gfx::GPUParent;
+  friend class CompositorSession;
 
 public:
   NS_IMETHOD_(MozExternalRefCountType) AddRef() override { return CompositorBridgeParentBase::AddRef(); }
@@ -255,7 +253,7 @@ public:
                        const uint64_t& aLayerTreeId,
                        bool aUseAPZ);
 
-  // Must only be called by GPUParent. After invoking this, the IPC channel
+  // After invoking this, the IPC channel
   // is active and RecvWillStop/ActorDestroy must be called to free the
   // compositor.
   bool Bind(Endpoint<PCompositorBridgeParent>&& aEndpoint);
@@ -330,9 +328,6 @@ public:
 
   virtual bool IsSameProcess() const override;
 
-
-  PCompositorWidgetParent* AllocPCompositorWidgetParent(const CompositorWidgetInitData& aInitData) override;
-  bool DeallocPCompositorWidgetParent(PCompositorWidgetParent* aActor) override;
 
   /**
    * Request that the compositor be recreated due to a shared device reset.
@@ -539,6 +534,7 @@ private:
    */
   void StopAndClearResources();
 
+public:
   /**
    * This returns a reference to the APZCTreeManager to which
    * pan/zoom-related events can be sent.
@@ -551,6 +547,24 @@ private:
    * Must run on the content main thread.
    */
   static void DeallocateLayerTreeId(uint64_t aId);
+
+  static uint64_t AllocateLayerTreeId();
+  static void MapLayerTreeId(uint64_t aLayersId, base::ProcessId aOwningId);
+  static void UnmapLayerTreeId(uint64_t aLayersId, base::ProcessId aOwningId);
+  static bool IsLayerTreeIdMapped(uint64_t aLayersId, base::ProcessId aRequestingId);
+
+  static RefPtr<CompositorSession> CreateTopLevelCompositor(
+    nsIWidget* aWidget,
+    LayerManager* aLayerManager,
+    CSSToLayoutDeviceScale aScale,
+    bool aUseAPZ,
+    bool aUseExternalSurfaceSize,
+    const gfx::IntSize& aSurfaceSize);
+
+  static bool CreateContentBridges(
+    base::ProcessId aOtherProcess,
+    mozilla::ipc::Endpoint<PCompositorBridgeChild>* aOutCompositor,
+    mozilla::ipc::Endpoint<PImageBridgeChild>* aOutImageBridge);
 
 protected:
   // Protected destructor, to discourage deletion outside of Release():

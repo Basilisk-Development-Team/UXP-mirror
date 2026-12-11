@@ -5,6 +5,7 @@
 
 #include "InProcessX11CompositorWidget.h"
 
+#include "mozilla/VsyncDispatcher.h"
 #include "nsWindow.h"
 
 namespace mozilla {

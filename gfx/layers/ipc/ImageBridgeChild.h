@@ -127,7 +127,6 @@ public:
    */
   static void InitSameProcess();
 
-  static void InitWithGPUProcess(Endpoint<PImageBridgeChild>&& aEndpoint);
   static bool InitForContent(Endpoint<PImageBridgeChild>&& aEndpoint);
   static bool ReinitForContent(Endpoint<PImageBridgeChild>&& aEndpoint);
 

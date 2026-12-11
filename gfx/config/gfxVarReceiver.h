@@ -10,7 +10,7 @@ namespace gfx {
 
 class GfxVarUpdate;
 
-// This allows downstream processes (such as PContent, PGPU) to listen for
+// This allows downstream processes (such as PContent) to listen for
 // updates on gfxVarReceiver.
 class gfxVarReceiver
 {

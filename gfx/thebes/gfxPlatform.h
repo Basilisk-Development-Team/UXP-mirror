@@ -803,7 +803,6 @@ private:
     void PopulateScreenInfo();
 
     void InitCompositorAccelerationPrefs();
-    void InitGPUProcessPrefs();
 
     RefPtr<gfxASurface> mScreenReferenceSurface;
     nsCOMPtr<nsIObserver> mSRGBOverrideObserver;

@@ -6,9 +6,12 @@
 #define _include_mozilla_gfx_ipc_CompositorSession_h_
 
 #include "base/basictypes.h"
+#include "Layers.h"
+#include "mozilla/gfx/Point.h"
 #include "mozilla/layers/LayersTypes.h"
 #include "mozilla/layers/CompositorTypes.h"
 #include "nsISupportsImpl.h"
+#include "Units.h"
 
 class nsIWidget;
 
@@ -17,45 +20,44 @@ namespace widget {
 class CompositorWidget;
 class CompositorWidgetDelegate;
 } // namespace widget
-namespace gfx {
-class GPUProcessHost;
-class GPUProcessManager;
-} // namespace gfx
 namespace layers {
 
 class GeckoContentController;
 class IAPZCTreeManager;
 class CompositorBridgeParent;
 class CompositorBridgeChild;
-class ClientLayerManager;
 
-// A CompositorSession provides access to a compositor without exposing whether
-// or not it's in-process or out-of-process.
-class CompositorSession
+class CompositorSession final
 {
-  friend class gfx::GPUProcessManager;
 
-protected:
-  typedef gfx::GPUProcessHost GPUProcessHost;
   typedef widget::CompositorWidget CompositorWidget;
   typedef widget::CompositorWidgetDelegate CompositorWidgetDelegate;
 
 public:
   NS_INLINE_DECL_THREADSAFE_REFCOUNTING(CompositorSession)
 
-  virtual bool Reset(const nsTArray<LayersBackend>& aBackendHints,
-                     TextureFactoryIdentifier* aOutIdentifier) = 0;
+  static RefPtr<CompositorSession> Create(
+    nsIWidget* aWidget,
+    LayerManager* aLayerManager,
+    const uint64_t& aRootLayerTreeId,
+    CSSToLayoutDeviceScale aScale,
+    bool aUseAPZ,
+    bool aUseExternalSurfaceSize,
+    const gfx::IntSize& aSurfaceSize);
 
-  virtual void Shutdown() = 0;
+  bool Reset(const nsTArray<LayersBackend>& aBackendHints,
+             TextureFactoryIdentifier* aOutIdentifier);
 
-  // This returns a CompositorBridgeParent if the compositor resides in the same process.
-  virtual CompositorBridgeParent* GetInProcessBridge() const = 0;
+  void Shutdown();
+
+  // This returns the in-process CompositorBridgeParent.
+  CompositorBridgeParent* GetInProcessBridge() const;
 
   // Set the GeckoContentController for the root of the layer tree.
-  virtual void SetContentController(GeckoContentController* aController) = 0;
+  void SetContentController(GeckoContentController* aController);
 
   // Return the Async Pan/Zoom Tree Manager for this compositor.
-  virtual RefPtr<IAPZCTreeManager> GetAPZCTreeManager() const = 0;
+  RefPtr<IAPZCTreeManager> GetAPZCTreeManager() const;
 
   // Return the child end of the compositor IPC bridge.
   CompositorBridgeChild* GetCompositorBridgeChild();
@@ -70,18 +72,18 @@ public:
     return mRootLayerTreeId;
   }
 
-protected:
-  CompositorSession(CompositorWidgetDelegate* aDelegate,
+private:
+  CompositorSession(widget::CompositorWidget* aWidget,
                     CompositorBridgeChild* aChild,
-                    const uint64_t& aRootLayerTreeId);
-  virtual ~CompositorSession();
+                    CompositorBridgeParent* aParent);
+  ~CompositorSession();
 
-protected:
   CompositorWidgetDelegate* mCompositorWidgetDelegate;
   RefPtr<CompositorBridgeChild> mCompositorBridgeChild;
+  RefPtr<CompositorBridgeParent> mCompositorBridgeParent;
+  RefPtr<CompositorWidget> mCompositorWidget;
   uint64_t mRootLayerTreeId;
 
-private:
   DISALLOW_COPY_AND_ASSIGN(CompositorSession);
 };
 

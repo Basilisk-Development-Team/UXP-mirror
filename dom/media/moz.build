@@ -22,7 +22,6 @@ DIRS += [
     'encoder',
     'flac',
     'imagecapture',
-    'ipc',
     'mediasink',
     'mediasource',
     'mp3',
