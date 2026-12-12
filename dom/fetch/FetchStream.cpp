@@ -423,9 +423,6 @@ FetchStream::ErrorPropagation(JSContext* aCx,
 {
   AssertIsOnOwningThread();
 
-  printf_stderr("FetchStream::ErrorPropagation status=0x%08x\n",
-                static_cast<uint32_t>(aError));
-
   // Nothing to do.
   if (mState == eClosed) {
     return;
