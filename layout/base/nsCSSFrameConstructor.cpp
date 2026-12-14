@@ -11180,9 +11180,13 @@ nsCSSFrameConstructor::WrapFramesInFirstLetterFrame(
       }
     }
     else if (IsInlineFrame(frame) && frameType != nsGkAtoms::brFrame) {
-      nsIFrame* kids = frame->PrincipalChildList().FirstChild();
-      WrapFramesInFirstLetterFrame(aBlockFrame, aBlockContinuation,
-                                   static_cast<nsContainerFrame*>(frame),
+      auto* inlineFrame = static_cast<nsContainerFrame*>(frame);
+      // When recovering first-letter frames, the candidate can be in overflow.
+      if (inlineFrame->GetChildList(nsIFrame::kOverflowList).NotEmpty()) {
+        inlineFrame->DrainSelfOverflowList();
+      }
+      nsIFrame* kids = inlineFrame->PrincipalChildList().FirstChild();
+      WrapFramesInFirstLetterFrame(aBlockFrame, aBlockContinuation, inlineFrame,
                                    kids, aModifiedParent, aTextFrame,
                                    aPrevFrame, aLetterFrames, aStopLooking);
       if (*aStopLooking) {
@@ -11311,6 +11315,9 @@ nsCSSFrameConstructor::RemoveFirstLetterFrames(nsIPresShell* aPresShell,
                                                nsContainerFrame* aBlockFrame,
                                                bool* aStopLooking)
 {
+  // Drain overflow before searching, as the first-letter frame may be in
+  // overflow lines or an inline's overflow list.
+  aFrame->DrainSelfOverflowList();
   nsIFrame* prevSibling = nullptr;
   nsIFrame* kid = aFrame->PrincipalChildList().FirstChild();
 
@@ -11390,9 +11397,11 @@ nsCSSFrameConstructor::RemoveLetterFrames(nsIPresShell* aPresShell,
 
   bool stopLooking = false;
   do {
-    RemoveFloatingFirstLetterFrames(aPresShell, continuation);
+    // This drains overflow (if present) to ensure we find first-letter frames
+    // that may be pending.
     RemoveFirstLetterFrames(aPresShell, continuation, aBlockFrame,
                             &stopLooking);
+    RemoveFloatingFirstLetterFrames(aPresShell, continuation);
     if (stopLooking) {
       break;
     }
@@ -11417,6 +11426,8 @@ nsCSSFrameConstructor::RecoverLetterFrames(nsContainerFrame* aBlockFrame)
   do {
     // XXX shouldn't this bit be set already (bug 408493), assert instead?
     continuation->AddStateBits(NS_BLOCK_HAS_FIRST_LETTER_STYLE);
+    // Removal may have stopped before reaching the new first-letter candidate.
+    continuation->DrainSelfOverflowList();
     WrapFramesInFirstLetterFrame(aBlockFrame, continuation, continuation,
                                  continuation->PrincipalChildList().FirstChild(),
                                  &parentFrame, &textFrame, &prevFrame,
