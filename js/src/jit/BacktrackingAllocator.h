@@ -703,7 +703,7 @@ class BacktrackingAllocator : protected RegisterAllocator
     }
 
     // Allocation methods.
-    [[nodiscard]] bool tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1);
+    bool tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1, bool limitRangeComparisons = true);
     [[nodiscard]] bool tryMergeReusedRegister(VirtualRegister& def, VirtualRegister& input);
     [[nodiscard]] bool mergeAndQueueRegisters();
     [[nodiscard]] bool tryAllocateFixed(LiveBundle* bundle, Requirement requirement,
