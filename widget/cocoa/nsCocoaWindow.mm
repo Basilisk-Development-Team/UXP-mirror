@@ -1069,7 +1069,8 @@ nsCocoaWindow::AdjustWindowShadow()
   NS_OBJC_BEGIN_TRY_ABORT_BLOCK;
 
   if (!mWindow || ![mWindow isVisible] || ![mWindow hasShadow] ||
-      [mWindow canBecomeKeyWindow] || [mWindow windowNumber] == -1)
+      [mWindow canBecomeKeyWindow] || [mWindow windowNumber] == -1 ||
+      nsCocoaFeatures::OnTahoeOrLater())
     return;
 
   const ShadowParams& params = nsCocoaFeatures::OnYosemiteOrLater()

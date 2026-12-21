@@ -31,6 +31,9 @@
 #define MACOS_VERSION_12_0_HEX 0x000C0000
 #define MACOS_VERSION_13_0_HEX 0x000D0000
 #define MACOS_VERSION_14_0_HEX 0x000E0000
+#define MACOS_VERSION_15_0_HEX 0x000F0000
+#define MACOS_VERSION_26_0_HEX 0x001A0000
+#define MACOS_VERSION_27_0_HEX 0x001B0000
 
 #include "nsCocoaFeatures.h"
 #include "nsCocoaUtils.h"
@@ -266,6 +269,24 @@ nsCocoaFeatures::OnVenturaOrLater()
 nsCocoaFeatures::OnSonomaOrLater()
 {
   return (macOSVersion() >= MACOS_VERSION_14_0_HEX);
+}
+
+/* static */ bool
+nsCocoaFeatures::OnSequoiaOrLater()
+{
+  return (macOSVersion() >= MACOS_VERSION_15_0_HEX);
+}
+
+/* static */ bool
+nsCocoaFeatures::OnTahoeOrLater()
+{
+  return (macOSVersion() >= MACOS_VERSION_26_0_HEX);
+}
+
+/* static */ bool
+nsCocoaFeatures::OnGoldenGateOrLater()
+{
+  return (macOSVersion() >= MACOS_VERSION_27_0_HEX);
 }
 
 /* static */ bool
