@@ -702,7 +702,7 @@ nsMediaFeatures::features[] = {
     &nsGkAtoms::inline_size,
     nsMediaFeature::eMinMaxAllowed,
     nsMediaFeature::eLength,
-    nsMediaFeature::eContainerQueryOnly,
+    nsMediaFeature::eContainerFeaturesOnly,
     { nullptr },
     GetWidth
   },
@@ -710,7 +710,7 @@ nsMediaFeatures::features[] = {
     &nsGkAtoms::block_size,
     nsMediaFeature::eMinMaxAllowed,
     nsMediaFeature::eLength,
-    nsMediaFeature::eContainerQueryOnly,
+    nsMediaFeature::eContainerFeaturesOnly,
     { nullptr },
     GetHeight
   },

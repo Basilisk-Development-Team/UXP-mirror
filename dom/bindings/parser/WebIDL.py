@@ -2184,6 +2184,9 @@ class IDLType(IDLObject):
     def isRecord(self):
         return False
 
+    def isWritableStream(self):
+        return False
+
     def isReadableStream(self):
         return False
 
@@ -2219,7 +2222,8 @@ class IDLType(IDLObject):
                                        self.isArrayBufferView() or
                                        self.isSharedArrayBuffer() or
                                        self.isTypedArray() or
-                                       self.isReadableStream())
+                                       self.isReadableStream() or
+                                       self.isWritableStream())
 
     def isDictionary(self):
         return False
@@ -2429,6 +2433,9 @@ class IDLNullableType(IDLParameterizedType):
 
     def isReadableStream(self):
         return self.inner.isReadableStream()
+
+    def isWritableStream(self):
+        return self.inner.isWritableStream()
 
     def isArrayBuffer(self):
         return self.inner.isArrayBuffer()
@@ -2786,6 +2793,9 @@ class IDLTypedefType(IDLType):
     def isReadableStream(self):
         return self.inner.isReadableStream()
 
+    def isWritableStream(self):
+        return self.inner.isWritableStream()
+
     def isDictionary(self):
         return self.inner.isDictionary()
 
@@ -3106,6 +3116,7 @@ class IDLBuiltinType(IDLType):
         'Float32Array',
         'Float64Array',
         'ReadableStream',
+        'WritableStream',
         )
 
     TagLookup = {
@@ -3142,6 +3153,7 @@ class IDLBuiltinType(IDLType):
         Types.Float32Array: IDLType.Tags.interface,
         Types.Float64Array: IDLType.Tags.interface,
         Types.ReadableStream: IDLType.Tags.interface,
+        Types.WritableStream: IDLType.Tags.interface,
     }
 
     def __init__(self, location, name, type, clamp=False, enforceRange=False, treatNullAsEmpty=False,
@@ -3240,6 +3252,9 @@ class IDLBuiltinType(IDLType):
     def isReadableStream(self):
         return self._typeTag == IDLBuiltinType.Types.ReadableStream
 
+    def isWritableStream(self):
+        return self._typeTag == IDLBuiltinType.Types.WritableStream
+
     def isInterface(self):
         # TypedArray things are interface types per the TypedArray spec,
         # but we handle them as builtins because SpiderMonkey implements
@@ -3248,7 +3263,8 @@ class IDLBuiltinType(IDLType):
                 self.isArrayBufferView() or
                 self.isSharedArrayBuffer() or
                 self.isTypedArray() or
-                self.isReadableStream())
+                self.isReadableStream() or
+                self.isWritableStream())
 
     def isNonCallbackInterface(self):
         # All the interfaces we can be are non-callback
@@ -3319,6 +3335,7 @@ class IDLBuiltinType(IDLType):
                  (self.isArrayBuffer() and not other.isArrayBuffer()) or
                  (self.isSharedArrayBuffer() and not other.isSharedArrayBuffer()) or
                  (self.isReadableStream() and not other.isReadableStream()) or
+                 (self.isWritableStream() and not other.isWritableStream()) or
                  # ArrayBufferView is distinguishable from everything
                  # that's not an ArrayBufferView or typed array.
                  (self.isArrayBufferView() and not other.isArrayBufferView() and
@@ -3471,6 +3488,9 @@ BuiltinTypes = {
     IDLBuiltinType.Types.ReadableStream:
         IDLBuiltinType(BuiltinLocation("<builtin type>"), "ReadableStream",
                        IDLBuiltinType.Types.ReadableStream),
+    IDLBuiltinType.Types.WritableStream:
+        IDLBuiltinType(BuiltinLocation("<builtin type>"), "WritableStream",
+                       IDLBuiltinType.Types.WritableStream),
 }
 
 
@@ -5533,6 +5553,7 @@ class Tokenizer(object):
         "iterable": "ITERABLE",
         "namespace": "NAMESPACE",
         "ReadableStream": "READABLESTREAM",
+        "WritableStream": "WRITABLESTREAM",
         }
 
     tokens.extend(list(keywords.values()))
@@ -6840,6 +6861,7 @@ class Parser(Tokenizer):
                        | ARRAYBUFFER Null
                        | SHAREDARRAYBUFFER Null
                        | READABLESTREAM Null
+                       | WRITABLESTREAM Null
                        | OBJECT Null
         """
         if p[1] == "object":
@@ -6850,6 +6872,8 @@ class Parser(Tokenizer):
             type = BuiltinTypes[IDLBuiltinType.Types.SharedArrayBuffer]
         elif p[1] == "ReadableStream":
             type = BuiltinTypes[IDLBuiltinType.Types.ReadableStream]
+        elif p[1] == "WritableStream":
+            type = BuiltinTypes[IDLBuiltinType.Types.WritableStream]
         else:
             type = BuiltinTypes[p[1]]
 
