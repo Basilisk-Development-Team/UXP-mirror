@@ -9509,8 +9509,23 @@ CSSParserImpl::ParseColorOpacityAndCloseParen(float& aOpacity,
     return false;
   }
 
-  // eCSSToken_Number or eCSSToken_Percentage.
-  if (mToken.mType != eCSSToken_Number && mToken.mType != eCSSToken_Percentage) {
+  // eCSSToken_Number, eCSSToken_Percentage, or calc().
+  float value;
+  if (mToken.mType == eCSSToken_Number || mToken.mType == eCSSToken_Percentage) {
+    value = mToken.mNumber;
+  } else if (IsCalcFunctionToken(mToken)) {
+    nsCSSValue calcVal;
+    if (!ParseCalc(calcVal, VARIANT_NUMBER | VARIANT_PERCENT)) {
+      return false;
+    }
+    if (calcVal.GetUnit() == eCSSUnit_Percent) {
+      ReducePercentageCalcOps ops;
+      value = mozilla::css::ComputeCalc(calcVal, ops);
+    } else {
+      ReduceNumberCalcOps ops;
+      value = mozilla::css::ComputeCalc(calcVal, ops);
+    }
+  } else {
     REPORT_UNEXPECTED_TOKEN(PEExpectedNumberOrPercent);
     UngetToken();
     return false;
@@ -9521,13 +9536,13 @@ CSSParserImpl::ParseColorOpacityAndCloseParen(float& aOpacity,
     return false;
   }
 
-  if (mToken.mNumber < 0.0f) {
-    mToken.mNumber = 0.0f;
-  } else if (mToken.mNumber > 1.0f) {
-    mToken.mNumber = 1.0f;
+  if (value < 0.0f) {
+    value = 0.0f;
+  } else if (value > 1.0f) {
+    value = 1.0f;
   }
 
-  aOpacity = mToken.mNumber;
+  aOpacity = value;
   return true;
 }
 
@@ -16660,6 +16675,28 @@ CSSParserImpl::ParseCalcAdditiveExpression(nsCSSValue& aValue,
   }
 }
 
+static bool
+IsPureNumberCalcExpression(const nsCSSValue& aValue)
+{
+  nsCSSUnit unit = aValue.GetUnit();
+  if (unit == eCSSUnit_Number) {
+    return true;
+  }
+  if (unit != eCSSUnit_Calc &&
+      !mozilla::css::IsCalcAdditiveUnit(unit) &&
+      !mozilla::css::IsCalcMultiplicativeUnit(unit) &&
+      !mozilla::css::IsCalcMathFunctionUnit(unit)) {
+    return false;
+  }
+  const nsCSSValue::Array* arr = aValue.GetArrayValue();
+  for (uint32_t i = 0; i < arr->Count(); ++i) {
+    if (!IsPureNumberCalcExpression(arr->Item(i))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 //  * If aVariantMask is VARIANT_NUMBER, this function parses the
 //    <number-multiplicative-expression> production.
 //  * If aVariantMask does not contain VARIANT_NUMBER, this function
@@ -16718,6 +16755,15 @@ CSSParserImpl::ParseCalcMultiplicativeExpression(nsCSSValue& aValue,
         MOZ_ASSERT(storage == &aValue.GetArrayValue()->Item(1),
                    "unexpected relationship to current storage");
         nsCSSValue &leftValue = aValue.GetArrayValue()->Item(0);
+        ReduceNumberCalcOps ops;
+        float number = mozilla::css::ComputeCalc(leftValue, ops);
+        leftValue.SetFloatValue(number, eCSSUnit_Number);
+      }
+    } else if (storage != &aValue &&
+               aValue.GetUnit() == eCSSUnit_Calc_Times_L) {
+      nsCSSValue &leftValue = aValue.GetArrayValue()->Item(0);
+      if (leftValue.GetUnit() != eCSSUnit_Number &&
+          IsPureNumberCalcExpression(leftValue)) {
         ReduceNumberCalcOps ops;
         float number = mozilla::css::ComputeCalc(leftValue, ops);
         leftValue.SetFloatValue(number, eCSSUnit_Number);
