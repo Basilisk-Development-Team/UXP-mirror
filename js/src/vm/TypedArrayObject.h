@@ -248,7 +248,12 @@ class TypedArrayObject : public NativeObject
                     typename MaybeRooted<Value, allowGC>::MutableHandleType val);
     bool getElementPure(uint32_t index, Value* vp);
 
-    static bool getElements(JSContext* cx, Handle<TypedArrayObject*> tarray, Value* vp);
+    /*
+     * Copy elements from this typed array to `vp`. `vp` must point to rooted
+     * memory. `length` must not exceed the typed array's current length.
+     */
+    static bool getElements(JSContext* cx, Handle<TypedArrayObject*> tarray,
+                            size_t length, Value* vp);
 
     void notifyBufferDetached(JSContext* cx, void* newData);
 

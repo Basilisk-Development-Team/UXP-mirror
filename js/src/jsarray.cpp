@@ -379,7 +379,7 @@ js::GetElements(JSContext* cx, HandleObject aobj, uint32_t length, Value* vp)
     if (aobj->is<TypedArrayObject>()) {
         Handle<TypedArrayObject*> typedArray = aobj.as<TypedArrayObject>();
         if (typedArray->length() == length) {
-            return TypedArrayObject::getElements(cx, typedArray, vp);
+            return TypedArrayObject::getElements(cx, typedArray, length, vp);
         }
     }
 
