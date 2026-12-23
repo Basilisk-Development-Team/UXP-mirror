@@ -245,30 +245,36 @@ public:
   }
 
   explicit operator bool() const { return mHaveSurface; }
-  imgFrame* operator->() { return DrawableRef().get(); }
+
+  /// @return true if a frame is actually available to draw.
+  ///
+  /// Unlike operator bool(), which only reports that a provider or a frame is
+  /// attached, this resolves the frame. A provider-backed surface stays truthy
+  /// after the operating system has released its buffer, so anything that
+  /// intends to dereference must ask this instead.
+  bool HasFrame() const { return DrawableRef().get() != nullptr; }
+
+  imgFrame* operator->() const { return DrawableRef().get(); }
 
 private:
   DrawableSurface(const DrawableSurface& aOther) = delete;
   DrawableSurface& operator=(const DrawableSurface& aOther) = delete;
 
-  DrawableFrameRef& DrawableRef()
+  DrawableFrameRef& DrawableRef() const
   {
-    MOZ_ASSERT(mHaveSurface);
-
     // If we weren't created with a DrawableFrameRef directly, we should've been
     // created with an ISurfaceProvider which can give us one. Note that if
     // Seek() has been called, we'll already have a DrawableFrameRef, so we
     // won't need to get one here.
-    if (!mDrawableRef) {
+    if (!mDrawableRef && mHaveSurface) {
       MOZ_ASSERT(mProvider);
       mDrawableRef = mProvider->DrawableRef(/* aFrame = */ 0);
     }
 
-    MOZ_ASSERT(mDrawableRef);
     return mDrawableRef;
   }
 
-  DrawableFrameRef mDrawableRef;
+  mutable DrawableFrameRef mDrawableRef;
   RefPtr<ISurfaceProvider> mProvider;
   bool mHaveSurface;
 };
