@@ -2152,6 +2152,16 @@ RestyleHintForSelectorWithAttributeChange(nsRestyleHint aCurrentHint,
       }
     }
 
+    // A rightmost selector with neither an ID nor an attribute matches most
+    // descendants of the changed element, and the caller would then run a full
+    // RestrictedSelectorMatches() against it for every one of them before
+    // restyling a set that eRestyle_Subtree would have restyled anyway, without
+    // the match pass.  For a class-only subject on a card grid that is the
+    // difference between one restyle pass and one plus five thousand matches.
+    if (!aRightmostSelector->mIDList && !aRightmostSelector->mAttrList) {
+      return eRestyle_Subtree;
+    }
+
     return eRestyle_SomeDescendants;
   }
 

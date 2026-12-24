@@ -1806,6 +1806,14 @@ nsCSSHasSelectorData::Branch::AddSelector(nsCSSSelector* aSelector)
         case CSSPseudoClassType::nthOfType:
         case CSSPseudoClassType::nthLastOfType:
           break;
+        case CSSPseudoClassType::lang:
+          // :lang() observes the lang attribute, which is inherited, so the
+          // dependency is nameable and does not need the "any attribute
+          // anywhere" fallback.  The document content-language and the
+          // Accept-Language header also feed it, but neither is an attribute
+          // and so neither can arrive through this path.
+          AddHasDependencyAtom(mAttributes, nsGkAtoms::lang);
+          break;
         default:
           // Pseudo-classes can depend on attributes implicitly (:lang(),
           // :dir(), etc.). Keep those cases conservative.
