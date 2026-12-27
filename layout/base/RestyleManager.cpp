@@ -384,6 +384,20 @@ RestyleManager::AttributeChanged(Element* aElement,
   }
 }
 
+inline void
+RestyleManager::RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint)
+{
+  if (!aAnchor || !aAnchor->IsAffectedByHas()) {
+    return;
+  }
+  if ((aHint & eRestyle_Subtree) &&
+      !(aHint & eRestyle_LaterSiblings) &&
+      aAnchor->HasFlag(ELEMENT_IS_POTENTIAL_RESTYLE_ROOT)) {
+    return;
+  }
+  PostRestyleEvent(aAnchor, aHint, nsChangeHint(0));
+}
+
 void
 RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
                                               EventStates aStateMask,
@@ -395,62 +409,70 @@ RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
                                               bool aFollowingSiblings)
 {
   MOZ_ASSERT(!aAttribute || aNode->IsElement());
-  if (!aNode->OwnerDoc()->GetProperty(nsGkAtoms::hasSelectorDependency)) {
+  nsRestyleHint hint = nsRestyleHint(0);
+  uint8_t directions = 0;
+  if (!StyleSet()->HasDependentStyleForHasChange(
+        aNode, aStateMask, aAttribute, aNewClasses, aIsTextChange,
+        hint, directions)) {
     return;
   }
 
-  using Dependency = nsCSSRuleUtils::HasSelectorDependency;
-  auto restyleAnchor = [&](Element* aAnchor, Dependency* aDependency) {
-    nsRestyleHint hint = eRestyle_Subtree;
-    if (aDependency->mRestyleLaterSiblings) {
-      hint = nsRestyleHint(hint | eRestyle_LaterSiblings);
+  if (directions & nsIStyleRuleProcessor::eHasDirParent) {
+    if (aNode->IsElement()) {
+      RestyleIfHasAffected(aNode->AsElement(), hint);
     }
-    PostRestyleEvent(aAnchor, hint, nsChangeHint(0));
-  };
-
-  // Keep track of the child below each ancestor that contains the mutation.
-  // This matters for sibling :has() selectors: a class/state change deep
-  // inside a sibling can only affect anchors before that containing child.
-  nsINode* mutationChild = nullptr;
-  for (nsINode* node = aNode; node; node = node->GetParentNode()) {
-    auto* dependency = static_cast<Dependency*>(
-      node->GetProperty(nsGkAtoms::hasSelectorDependency));
-    if (!dependency) {
-      mutationChild = node;
-      continue;
+    RestyleIfHasAffected(aNode->GetParentElement(), hint);
+  }
+  if (directions & nsIStyleRuleProcessor::eHasDirAncestor) {
+    if (aNode->IsElement()) {
+      RestyleIfHasAffected(aNode->AsElement(), hint);
     }
-    if (node->IsElement() && dependency->MightDependOnChange(
-          node->AsElement(), aNode, aStateMask, aAttribute, aNewClasses,
-          aCompareClasses, false, false, aIsTextChange,
-          aChangedContent, aFollowingSiblings)) {
-      restyleAnchor(node->AsElement(), dependency);
+    for (Element* anc = aNode->GetParentElement(); anc;
+         anc = anc->GetParentElement()) {
+      RestyleIfHasAffected(anc, hint);
     }
-    if (!dependency->MightAffectSiblingAnchor(
-          node, aNode, aStateMask, aAttribute, aNewClasses, aCompareClasses,
-          aIsTextChange)) {
-      mutationChild = node;
-      continue;
+  }
+  if (directions & nsIStyleRuleProcessor::eHasDirPrevElementSibling) {
+    RestyleIfHasAffected(aNode->GetPreviousElementSibling(), hint);
+  }
+  if (directions & nsIStyleRuleProcessor::eHasDirPrevSiblings) {
+    for (Element* sib = aNode->GetPreviousElementSibling(); sib;
+         sib = sib->GetPreviousElementSibling()) {
+      RestyleIfHasAffected(sib, hint);
     }
-    // The parent is an index of sibling anchors, not itself an anchor. Keep
-    // unrelated subtrees out of the restyle, including mutations deep inside
-    // a sibling whose :has() argument only inspects the sibling element.
-    // A sibling-relative selector can only affect anchors before mutationChild.
-    for (nsIContent* child = node->GetFirstChild();
-         child && child != mutationChild;
-         child = child->GetNextSibling()) {
-      if (!child->IsElement() || !child->IsAffectedByHas()) {
-        continue;
-      }
-      auto* siblingDependency = static_cast<Dependency*>(
-        child->GetProperty(nsGkAtoms::hasSelectorDependency));
-      if (siblingDependency && siblingDependency->MightDependOnChange(
-            child->AsElement(), aNode, aStateMask, aAttribute, aNewClasses,
-            aCompareClasses, true, true, aIsTextChange)) {
-        restyleAnchor(child->AsElement(), siblingDependency);
+    for (Element* anc = aNode->GetParentElement(); anc;
+         anc = anc->GetParentElement()) {
+      for (Element* sib = anc->GetPreviousElementSibling(); sib;
+           sib = sib->GetPreviousElementSibling()) {
+        RestyleIfHasAffected(sib, hint);
       }
     }
-
-    mutationChild = node;
+  }
+  if (!aAttribute && aStateMask.IsEmpty() &&
+      (directions & (nsIStyleRuleProcessor::eHasDirPrevElementSibling |
+                     nsIStyleRuleProcessor::eHasDirPrevSiblings))) {
+    // When a child is inserted or removed, find its previous element sibling
+    // (on ContentRemoved, aChangedContent is aFollowingSibling, null when
+    // removing the last child, so fall back to aNode's last element child).
+    Element* prev = aChangedContent
+                    ? aChangedContent->GetPreviousElementSibling()
+                    : nullptr;
+    if (!prev) {
+      for (nsIContent* c = aNode->GetLastChild(); c;
+           c = c->GetPreviousSibling()) {
+        if (c->IsElement()) {
+          prev = c->AsElement();
+          break;
+        }
+      }
+    }
+    if (directions & nsIStyleRuleProcessor::eHasDirPrevSiblings) {
+      for (Element* sib = prev; sib; sib = sib->GetPreviousElementSibling()) {
+        RestyleIfHasAffected(sib, hint);
+      }
+    } else {
+      RestyleIfHasAffected(prev, hint);
+    }
   }
 }
 
@@ -678,9 +700,12 @@ RestyleManager::ContentRemoved(nsINode* aContainer,
   // The container might be a document or a ShadowRoot.
   // Local compounds cannot observe text, but structural pseudo-classes
   // such as :empty must still be invalidated.
+  // For ContentRemoved, aOldChild is already unlinked; pass aFollowingSibling
+  // so RestyleForHasPseudoClassChange can find the previous element sibling
+  // in O(1) without scanning all children.
   RestyleForHasPseudoClassChange(aContainer, EventStates(), nullptr, nullptr,
                                 false, aOldChild->IsNodeOfType(nsINode::eTEXT),
-                                aOldChild);
+                                aFollowingSibling);
 
   if (!aContainer->IsElement()) {
     return;
