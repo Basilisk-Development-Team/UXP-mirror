@@ -2597,7 +2597,7 @@ nsIFrame::BuildDisplayListForStackingContext(nsDisplayListBuilder* aBuilder,
     DisplayListClipState::AutoSaveRestore backdropClipState(aBuilder);
     backdropClipState.Clear();
     nscoord radii[8];
-    if (GetBorderRadii(radii)) {
+    if (!isTransformed && GetBorderRadii(radii)) {
       nsRect borderBox(aBuilder->ToReferenceFrame(this), GetSize());
       backdropClipState.ClipContainingBlockDescendants(borderBox, radii);
     }
