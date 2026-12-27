@@ -2207,18 +2207,38 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
         break;
 
       case char16_t('>'):
-      case char16_t(' '):
+      case char16_t(' '): {
+        nsCSSSelector* subject = relative->mSelectors;
+        nsIAtom* reqTag = (subject->mLowercaseTag &&
+                           subject->mLowercaseTag == subject->mCasedTag &&
+                           subject->mNameSpace == kNameSpaceID_Unknown)
+                          ? subject->mLowercaseTag.get() : nullptr;
+        nsIAtom* reqID = (subject->mIDList &&
+                          aTreeMatchContext.mCompatMode != eCompatibility_NavQuirks)
+                         ? subject->mIDList->mAtom.get() : nullptr;
+        bool reqClass = subject->mClassList != nullptr;
         for (nsIContent* node = aAnchor->GetFirstChild();
              node;
              node = node->GetNextNode(aAnchor)) {
-          if (node->IsElement() &&
-              matchesCandidate(node->AsElement(),
-                               relative,
-                               aTreeMatchContext)) {
+          if (!node->IsElement()) {
+            continue;
+          }
+          Element* elem = node->AsElement();
+          if (reqTag && elem->NodeInfo()->NameAtom() != reqTag) {
+            continue;
+          }
+          if (reqID && (!elem->HasID() || elem->GetID() != reqID)) {
+            continue;
+          }
+          if (reqClass && !elem->MayHaveClass()) {
+            continue;
+          }
+          if (matchesCandidate(elem, relative, aTreeMatchContext)) {
             return true;
           }
         }
         break;
+      }
 
       default:
         MOZ_ASSERT(false, "unexpected relative selector combinator");
@@ -2284,12 +2304,23 @@ nsCSSRuleUtils::RelativeSelectorListMatches(
   auto* entry = &last;
   if (last.mAnchor) {
     auto& cache = aTreeMatchContext.mHasMatchCache;
-    const uint32_t cacheSize = 256;
+    const uint32_t cacheSize = 64;
     if (cache.IsEmpty()) {
       cache.SetLength(cacheSize);
       cache[HashGeneric(last.mAnchor, last.mSelector) % cacheSize] = last;
     }
-    entry = &cache[HashGeneric(aAnchor, aList) % cacheSize];
+    uint32_t idx = HashGeneric(aAnchor, aList) % cacheSize;
+    uint32_t altIdx = (idx + 1) % cacheSize;
+    if (cache[idx].mAnchor == aAnchor && cache[idx].mSelector == aList) {
+      entry = &cache[idx];
+    } else if (cache[altIdx].mAnchor == aAnchor &&
+               cache[altIdx].mSelector == aList) {
+      entry = &cache[altIdx];
+    } else if (!cache[idx].mAnchor) {
+      entry = &cache[idx];
+    } else {
+      entry = &cache[altIdx];
+    }
   }
   if (entry->mAnchor != aAnchor || entry->mSelector != aList) {
     bool matches = RelativeSelectorListMatchesUncached(aAnchor, aList,
