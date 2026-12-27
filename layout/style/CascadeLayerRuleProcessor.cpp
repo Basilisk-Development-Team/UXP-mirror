@@ -205,6 +205,25 @@ CascadeLayerRuleProcessor::HasAttributeDependentStyle(
 }
 
 /* virtual */ bool
+CascadeLayerRuleProcessor::HasDependentStyleForChange(
+  nsPresContext* aPresContext,
+  nsINode* aNode,
+  mozilla::EventStates aStateMask,
+  nsIAtom* aAttribute,
+  const nsAttrValue* aNewClasses,
+  bool aIsTextChange,
+  nsRestyleHint& aOutHint,
+  uint8_t& aOutDirections)
+{
+  if (!mCascade) {
+    return false;
+  }
+  return mCascade->HasDependentStyleForChange(aNode, aStateMask, aAttribute,
+                                              aNewClasses, aIsTextChange,
+                                              aOutHint, aOutDirections);
+}
+
+/* virtual */ bool
 CascadeLayerRuleProcessor::MediumFeaturesChanged(nsPresContext* aPresContext)
 {
   // This is handled by our parent rule processor, so we don't need to do

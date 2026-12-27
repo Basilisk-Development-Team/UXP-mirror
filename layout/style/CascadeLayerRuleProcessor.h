@@ -80,6 +80,16 @@ public:
     AttributeRuleProcessorData* aData,
     mozilla::RestyleHintData& aRestyleHintDataResult) override;
 
+  virtual bool HasDependentStyleForChange(
+    nsPresContext* aPresContext,
+    nsINode* aNode,
+    mozilla::EventStates aStateMask,
+    nsIAtom* aAttribute,
+    const nsAttrValue* aNewClasses,
+    bool aIsTextChange,
+    nsRestyleHint& aOutHint,
+    uint8_t& aOutDirections) override;
+
   virtual bool MediumFeaturesChanged(nsPresContext* aPresContext) override;
 
   virtual nsTArray<nsCOMPtr<nsIStyleRuleProcessor>>* GetChildRuleProcessors()

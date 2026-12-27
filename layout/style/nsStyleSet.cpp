@@ -12,6 +12,7 @@
 #include "nsStyleSet.h"
 
 #include "mozilla/ArrayUtils.h"
+#include "mozilla/dom/ShadowRoot.h"
 #include "mozilla/StyleSheetInlines.h"
 #include "mozilla/EffectCompositor.h"
 #include "mozilla/EnumeratedRange.h"
@@ -2523,6 +2524,47 @@ nsStyleSet::HasAttributeDependentStyle(Element*       aElement,
     aRestyleHintDataResult = Move(data.mHintData);
   }
   return data.mHint;
+}
+
+bool
+nsStyleSet::HasDependentStyleForHasChange(nsINode* aNode,
+                                          EventStates aStateMask,
+                                          nsIAtom* aAttribute,
+                                          const nsAttrValue* aNewClasses,
+                                          bool aIsTextChange,
+                                          nsRestyleHint& aOutHint,
+                                          uint8_t& aOutDirections)
+{
+  nsPresContext* presContext = PresContext();
+  bool matched = false;
+  for (nsIStyleRuleProcessor* processor : mRuleProcessors) {
+    if (!processor) {
+      continue;
+    }
+    if (processor->HasDependentStyleForChange(presContext, aNode, aStateMask,
+                                              aAttribute, aNewClasses,
+                                              aIsTextChange, aOutHint,
+                                              aOutDirections)) {
+      matched = true;
+    }
+  }
+  if (aNode->IsInShadowTree()) {
+    for (ShadowRoot* sr = aNode->AsContent()->GetContainingShadow();
+         sr;
+         sr = sr->GetHost() && sr->GetHost()->IsInShadowTree()
+              ? sr->GetHost()->GetContainingShadow()
+              : nullptr) {
+      if (nsCSSRuleProcessor* proc = sr->EnsureRuleProcessor()) {
+        if (proc->HasDependentStyleForChange(presContext, aNode, aStateMask,
+                                             aAttribute, aNewClasses,
+                                             aIsTextChange, aOutHint,
+                                             aOutDirections)) {
+          matched = true;
+        }
+      }
+    }
+  }
+  return matched;
 }
 
 bool

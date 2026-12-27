@@ -304,6 +304,7 @@ struct RuleCascadeData
   };
 
   bool mHasSelectors;
+  bool mHasSiblingSelectors;
   nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
     mHasByClass;
   nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
@@ -351,6 +352,14 @@ struct RuleCascadeData
   void AddHasSelector(nsCSSSelector* aAnchorSelector,
                       nsCSSSelectorList* aHasList,
                       nsCSSSelector* aRightmostSelector);
+
+  bool HasDependentStyleForChange(nsINode* aNode,
+                                  EventStates aStateMask,
+                                  nsIAtom* aAttribute,
+                                  const nsAttrValue* aNewClasses,
+                                  bool aIsTextChange,
+                                  nsRestyleHint& aOutHint,
+                                  uint8_t& aOutDirections) const;
 
   bool AddRule(RuleSelectorPair* aRuleInfo);
 

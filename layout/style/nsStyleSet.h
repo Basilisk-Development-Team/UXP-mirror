@@ -348,6 +348,14 @@ class nsStyleSet final
                                            mozilla::RestyleHintData&
                                              aRestyleHintDataResult);
 
+  bool HasDependentStyleForHasChange(nsINode* aNode,
+                                     mozilla::EventStates aStateMask,
+                                     nsIAtom* aAttribute,
+                                     const nsAttrValue* aNewClasses,
+                                     bool aIsTextChange,
+                                     nsRestyleHint& aOutHint,
+                                     uint8_t& aOutDirections);
+
   /*
    * Do any processing that needs to happen as a result of a change in
    * the characteristics of the medium, and return whether style rules

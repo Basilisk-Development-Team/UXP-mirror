@@ -1847,6 +1847,7 @@ RuleCascadeData::RuleCascadeData(bool aQuirksMode)
   , mKeyframesRuleTable()
   , mCounterStyleRuleTable()
   , mHasSelectors(false)
+  , mHasSiblingSelectors(false)
   , mQuirksMode(aQuirksMode)
 {
   memset(mPseudoElementRuleHashes, 0, sizeof(mPseudoElementRuleHashes));
@@ -2506,9 +2507,11 @@ RuleCascadeData::AddHasSelector(nsCSSSelector* aAnchorSelector,
     bool isLocal = (relative->mSelectors->mNext == anchor);
     HasInvalidationDirection dir;
     if (combinator == '+') {
+      mHasSiblingSelectors = true;
       dir = isLocal ? HasInvalidationDirection::PrevElementSibling
                     : HasInvalidationDirection::PrevSiblings;
     } else if (combinator == '~') {
+      mHasSiblingSelectors = true;
       dir = HasInvalidationDirection::PrevSiblings;
     } else if (combinator == '>') {
       dir = isLocal ? HasInvalidationDirection::Parent
@@ -2574,6 +2577,115 @@ RuleCascadeData::AddHasSelector(nsCSSSelector* aAnchorSelector,
       mHasUniversal.AppendElement(entry);
     }
   }
+}
+
+static void
+AccumulateHasEntries(
+  const nsTArray<RuleCascadeData::HasInvalidationEntry>* aEntries,
+  bool aIsTextChange,
+  EventStates aStateMask,
+  nsRestyleHint& aOutHint,
+  uint8_t& aOutDirections,
+  bool& aMatched)
+{
+  if (!aEntries) {
+    return;
+  }
+  for (const auto& entry : *aEntries) {
+    if (aIsTextChange && !entry.mNeedsTextChange && entry.mIsLocal) {
+      continue;
+    }
+    if (!aStateMask.IsEmpty() && !entry.mStates.IsEmpty() &&
+        !entry.mStates.HasAtLeastOneOfStates(aStateMask)) {
+      continue;
+    }
+    aMatched = true;
+    aOutHint = nsRestyleHint(aOutHint | entry.mRestyleHint);
+    switch (entry.mDirection) {
+      case RuleCascadeData::HasInvalidationDirection::Parent:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirParent;
+        break;
+      case RuleCascadeData::HasInvalidationDirection::Ancestor:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirAncestor;
+        break;
+      case RuleCascadeData::HasInvalidationDirection::PrevElementSibling:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirPrevElementSibling;
+        break;
+      case RuleCascadeData::HasInvalidationDirection::PrevSiblings:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirPrevSiblings;
+        break;
+    }
+  }
+}
+
+bool
+RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
+                                            EventStates aStateMask,
+                                            nsIAtom* aAttribute,
+                                            const nsAttrValue* aNewClasses,
+                                            bool aIsTextChange,
+                                            nsRestyleHint& aOutHint,
+                                            uint8_t& aOutDirections) const
+{
+  if (!mHasSelectors) {
+    return false;
+  }
+  bool matched = false;
+  if (aAttribute) {
+    AccumulateHasEntries(mHasByAttr.Get(aAttribute), aIsTextChange,
+                         EventStates(), aOutHint, aOutDirections, matched);
+    if (aNode->IsElement()) {
+      Element* elem = aNode->AsElement();
+      if (aAttribute == nsGkAtoms::_class) {
+        if (elem->MayHaveClass()) {
+          const nsAttrValue* classes = elem->GetClasses();
+          if (classes) {
+            for (uint32_t i = 0; i < classes->GetAtomCount(); ++i) {
+              AccumulateHasEntries(mHasByClass.Get(classes->AtomAt(i)),
+                                   aIsTextChange, EventStates(),
+                                   aOutHint, aOutDirections, matched);
+            }
+          }
+        }
+        if (aNewClasses) {
+          for (uint32_t i = 0; i < aNewClasses->GetAtomCount(); ++i) {
+            AccumulateHasEntries(mHasByClass.Get(aNewClasses->AtomAt(i)),
+                                 aIsTextChange, EventStates(),
+                                 aOutHint, aOutDirections, matched);
+          }
+        }
+      } else if (aAttribute == nsGkAtoms::id && elem->HasID()) {
+        if (nsIAtom* id = elem->GetID()) {
+          AccumulateHasEntries(mHasByID.Get(id), aIsTextChange,
+                               EventStates(), aOutHint, aOutDirections,
+                               matched);
+        }
+      }
+      AccumulateHasEntries(mHasByTag.Get(elem->NodeInfo()->NameAtom()),
+                           aIsTextChange, EventStates(),
+                           aOutHint, aOutDirections, matched);
+    }
+  }
+  if (!aStateMask.IsEmpty()) {
+    AccumulateHasEntries(&mHasByState, aIsTextChange, aStateMask,
+                         aOutHint, aOutDirections, matched);
+  }
+  if (!aAttribute && aStateMask.IsEmpty()) {
+    // Structural DOM or text change: match all keyed entries conservatively
+    // since inserted/removed subtrees can contain any class, id, tag, or attr.
+    aOutHint = nsRestyleHint(aOutHint | eRestyle_Subtree);
+    aOutDirections |= nsIStyleRuleProcessor::eHasDirParent |
+                      nsIStyleRuleProcessor::eHasDirAncestor;
+    if (mHasSiblingSelectors) {
+      aOutHint = nsRestyleHint(aOutHint | eRestyle_LaterSiblings);
+      aOutDirections |= nsIStyleRuleProcessor::eHasDirPrevElementSibling |
+                        nsIStyleRuleProcessor::eHasDirPrevSiblings;
+    }
+    return true;
+  }
+  AccumulateHasEntries(&mHasUniversal, aIsTextChange, aStateMask,
+                       aOutHint, aOutDirections, matched);
+  return matched;
 }
 
 bool

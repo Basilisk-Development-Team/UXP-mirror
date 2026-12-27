@@ -12,6 +12,7 @@
 #ifndef nsIStyleRuleProcessor_h___
 #define nsIStyleRuleProcessor_h___
 
+#include "mozilla/EventStates.h"
 #include "mozilla/MemoryReporting.h"
 #include "nsISupports.h"
 #include "nsChangeHint.h"
@@ -25,6 +26,7 @@ struct StateRuleProcessorData;
 struct PseudoElementStateRuleProcessorData;
 struct AttributeRuleProcessorData;
 class nsPresContext;
+class nsAttrValue;
 
 // IID for the nsIStyleRuleProcessor interface
 // {c1d6001e-4fcb-4c40-bce1-5eba80bfd8f3}
@@ -114,6 +116,30 @@ public:
   virtual nsRestyleHint HasAttributeDependentStyle(
       AttributeRuleProcessorData* aData,
       mozilla::RestyleHintData& aRestyleHintDataResult) = 0;
+
+  /**
+   * Check whether any :has() selector in this rule processor could depend on
+   * the given change. Returns true and fills aOutHint / aOutDirections when
+   * invalidation is needed.
+   */
+  enum : uint8_t {
+    eHasDirParent             = 1 << 0,
+    eHasDirAncestor           = 1 << 1,
+    eHasDirPrevElementSibling = 1 << 2,
+    eHasDirPrevSiblings       = 1 << 3
+  };
+  virtual bool HasDependentStyleForChange(
+      nsPresContext* aPresContext,
+      nsINode* aNode,
+      mozilla::EventStates aStateMask,
+      nsIAtom* aAttribute,
+      const nsAttrValue* aNewClasses,
+      bool aIsTextChange,
+      nsRestyleHint& aOutHint,
+      uint8_t& aOutDirections)
+  {
+    return false;
+  }
 
   /**
    * Do any processing that needs to happen as a result of a change in
