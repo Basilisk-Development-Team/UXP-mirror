@@ -1846,6 +1846,7 @@ RuleCascadeData::RuleCascadeData(bool aQuirksMode)
   , mXULTreeRules(&RuleHash::TagTable_Ops, sizeof(RuleHashTagTableEntry))
   , mKeyframesRuleTable()
   , mCounterStyleRuleTable()
+  , mHasSelectors(false)
   , mQuirksMode(aQuirksMode)
 {
   memset(mPseudoElementRuleHashes, 0, sizeof(mPseudoElementRuleHashes));
@@ -2437,6 +2438,11 @@ RuleCascadeData::AddSelector(
     for (nsPseudoClassList* pseudoClass = negation->mPseudoClassList;
          pseudoClass;
          pseudoClass = pseudoClass->mNext) {
+      if (pseudoClass->mType == CSSPseudoClassType::has) {
+        AddHasSelector(aSelectorInTopLevel, pseudoClass->u.mSelectorList,
+                       aRightmostSelector);
+        continue;
+      }
       if (nsCSSPseudoClasses::HasSelectorListArg(pseudoClass->mType)) {
         for (nsCSSSelectorList* l = pseudoClass->u.mSelectorList; l;
              l = l->mNext) {
@@ -2450,6 +2456,124 @@ RuleCascadeData::AddSelector(
   }
 
   return true;
+}
+
+static void
+AppendHasEntry(
+  nsClassHashtable<nsPtrHashKey<nsIAtom>,
+                   nsTArray<RuleCascadeData::HasInvalidationEntry>>& aTable,
+  nsIAtom* aKey,
+  const RuleCascadeData::HasInvalidationEntry& aEntry)
+{
+  nsTArray<RuleCascadeData::HasInvalidationEntry>* list = aTable.Get(aKey);
+  if (!list) {
+    list = new nsTArray<RuleCascadeData::HasInvalidationEntry>();
+    aTable.Put(aKey, list);
+  }
+  list->AppendElement(aEntry);
+}
+
+void
+RuleCascadeData::AddHasSelector(nsCSSSelector* aAnchorSelector,
+                                nsCSSSelectorList* aHasList,
+                                nsCSSSelector* aRightmostSelector)
+{
+  mHasSelectors = true;
+  bool isSubject = (aAnchorSelector == aRightmostSelector);
+  bool affectsLaterSiblings = false;
+  for (nsCSSSelector* s = aRightmostSelector; s && s != aAnchorSelector;
+       s = s->mNext) {
+    if (s->mNext && (s->mNext->mOperator == '+' || s->mNext->mOperator == '~')) {
+      affectsLaterSiblings = true;
+      break;
+    }
+  }
+  nsRestyleHint baseHint = isSubject ? eRestyle_Self : eRestyle_Subtree;
+  if (affectsLaterSiblings) {
+    baseHint = nsRestyleHint(baseHint | eRestyle_LaterSiblings);
+  }
+
+  for (nsCSSSelectorList* relative = aHasList; relative;
+       relative = relative->mNext) {
+    if (!relative->mSelectors || !relative->mSelectors->mNext) {
+      continue;
+    }
+    nsCSSSelector* anchor = relative->mSelectors;
+    while (anchor->mNext) {
+      anchor = anchor->mNext;
+    }
+    char16_t combinator = anchor->mOperator;
+    bool isLocal = (relative->mSelectors->mNext == anchor);
+    HasInvalidationDirection dir;
+    if (combinator == '+') {
+      dir = isLocal ? HasInvalidationDirection::PrevElementSibling
+                    : HasInvalidationDirection::PrevSiblings;
+    } else if (combinator == '~') {
+      dir = HasInvalidationDirection::PrevSiblings;
+    } else if (combinator == '>') {
+      dir = isLocal ? HasInvalidationDirection::Parent
+                    : HasInvalidationDirection::Ancestor;
+    } else {
+      dir = HasInvalidationDirection::Ancestor;
+    }
+
+    HasInvalidationEntry entry;
+    entry.mStates = EventStates();
+    entry.mAnchorSelector = aAnchorSelector;
+    entry.mDirection = dir;
+    entry.mRestyleHint = baseHint;
+    entry.mIsLocal = isLocal;
+    entry.mAffectsLaterSiblings = affectsLaterSiblings;
+    entry.mNeedsTextChange = false;
+
+    bool keyed = false;
+    nsCSSSelector* subject = relative->mSelectors;
+    for (nsCSSSelector* sel = subject; sel && sel != anchor; sel = sel->mNext) {
+      for (nsAtomList* cls = sel->mClassList; cls; cls = cls->mNext) {
+        AppendHasEntry(mHasByClass, cls->mAtom, entry);
+        keyed = true;
+      }
+      for (nsAtomList* id = sel->mIDList; id; id = id->mNext) {
+        AppendHasEntry(mHasByID, id->mAtom, entry);
+        keyed = true;
+      }
+      for (nsAttrSelector* attr = sel->mAttrList; attr; attr = attr->mNext) {
+        AppendHasEntry(mHasByAttr, attr->mLowercaseAttr, entry);
+        if (attr->mCasedAttr != attr->mLowercaseAttr) {
+          AppendHasEntry(mHasByAttr, attr->mCasedAttr, entry);
+        }
+        keyed = true;
+      }
+      if (sel->mLowercaseTag) {
+        AppendHasEntry(mHasByTag, sel->mLowercaseTag, entry);
+        keyed = true;
+      }
+      for (nsPseudoClassList* pseudo = sel->mPseudoClassList;
+           pseudo; pseudo = pseudo->mNext) {
+        EventStates stateDeps =
+          nsCSSPseudoClasses::sPseudoClassStateDependences[
+            static_cast<CSSPseudoClassTypeBase>(pseudo->mType)];
+        if (!stateDeps.IsEmpty()) {
+          HasInvalidationEntry stateEntry = entry;
+          stateEntry.mStates = stateDeps;
+          mHasByState.AppendElement(stateEntry);
+          keyed = true;
+        } else if (pseudo->mType == CSSPseudoClassType::lang) {
+          AppendHasEntry(mHasByAttr, nsGkAtoms::lang, entry);
+          keyed = true;
+        } else if (pseudo->mType == CSSPseudoClassType::dir) {
+          AppendHasEntry(mHasByAttr, nsGkAtoms::dir, entry);
+          keyed = true;
+        } else if (pseudo->mType == CSSPseudoClassType::empty ||
+                   pseudo->mType == CSSPseudoClassType::mozOnlyWhitespace) {
+          entry.mNeedsTextChange = true;
+        }
+      }
+    }
+    if (!keyed) {
+      mHasUniversal.AppendElement(entry);
+    }
+  }
 }
 
 bool

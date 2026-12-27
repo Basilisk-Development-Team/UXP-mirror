@@ -434,20 +434,18 @@ RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
     // The parent is an index of sibling anchors, not itself an anchor. Keep
     // unrelated subtrees out of the restyle, including mutations deep inside
     // a sibling whose :has() argument only inspects the sibling element.
-    bool nodeIsFollowingSibling = true;
-    for (nsIContent* child = node->GetFirstChild(); child;
+    // A sibling-relative selector can only affect anchors before mutationChild.
+    for (nsIContent* child = node->GetFirstChild();
+         child && child != mutationChild;
          child = child->GetNextSibling()) {
-      if (child == mutationChild) {
-        nodeIsFollowingSibling = false;
-      }
-      if (!child->IsElement()) {
+      if (!child->IsElement() || !child->IsAffectedByHas()) {
         continue;
       }
       auto* siblingDependency = static_cast<Dependency*>(
         child->GetProperty(nsGkAtoms::hasSelectorDependency));
       if (siblingDependency && siblingDependency->MightDependOnChange(
             child->AsElement(), aNode, aStateMask, aAttribute, aNewClasses,
-            aCompareClasses, true, nodeIsFollowingSibling, aIsTextChange)) {
+            aCompareClasses, true, true, aIsTextChange)) {
         restyleAnchor(child->AsElement(), siblingDependency);
       }
     }

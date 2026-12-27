@@ -286,6 +286,35 @@ struct RuleCascadeData
   nsDataHashtable<nsStringHashKey, nsCSSCounterStyleRule*>
     mCounterStyleRuleTable;
 
+  enum class HasInvalidationDirection : uint8_t {
+    Parent,
+    Ancestor,
+    PrevElementSibling,
+    PrevSiblings
+  };
+
+  struct HasInvalidationEntry {
+    EventStates mStates;
+    nsCSSSelector* mAnchorSelector;
+    HasInvalidationDirection mDirection;
+    nsRestyleHint mRestyleHint;
+    bool mIsLocal;
+    bool mAffectsLaterSiblings;
+    bool mNeedsTextChange;
+  };
+
+  bool mHasSelectors;
+  nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
+    mHasByClass;
+  nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
+    mHasByID;
+  nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
+    mHasByAttr;
+  nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
+    mHasByTag;
+  nsTArray<HasInvalidationEntry> mHasByState;
+  nsTArray<HasInvalidationEntry> mHasUniversal;
+
   // Looks up or creates the appropriate list in |mAttributeSelectors|.
   // Returns null only on allocation failure.
   nsTArray<SelectorPair>* AttributeListFor(nsIAtom* aAttribute);
@@ -318,6 +347,10 @@ struct RuleCascadeData
     nsCSSSelector* aSelectorPart,
     // The right-most selector at the top level
     nsCSSSelector* aRightmostSelector);
+
+  void AddHasSelector(nsCSSSelector* aAnchorSelector,
+                      nsCSSSelectorList* aHasList,
+                      nsCSSSelector* aRightmostSelector);
 
   bool AddRule(RuleSelectorPair* aRuleInfo);
 

@@ -1814,9 +1814,12 @@ nsCSSHasSelectorData::Branch::AddSelector(nsCSSSelector* aSelector)
           // and so neither can arrive through this path.
           AddHasDependencyAtom(mAttributes, nsGkAtoms::lang);
           break;
+        case CSSPseudoClassType::dir:
+          AddHasDependencyAtom(mAttributes, nsGkAtoms::dir);
+          break;
         default:
-          // Pseudo-classes can depend on attributes implicitly (:lang(),
-          // :dir(), etc.). Keep those cases conservative.
+          // Pseudo-classes can depend on attributes implicitly.
+          // Keep those cases conservative.
           mAllAttributes = true;
           break;
       }
@@ -2236,6 +2239,7 @@ nsCSSRuleUtils::RelativeSelectorListMatches(
   MOZ_ASSERT(aList);
 
   if (aTreeMatchContext.mForStyling) {
+    aAnchor->SetAffectedByHas();
     if (!aList->mHasSelectorData) {
       aList->mHasSelectorData = new nsCSSHasSelectorData(aList);
     }

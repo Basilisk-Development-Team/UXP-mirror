@@ -1599,6 +1599,8 @@ private:
     // Set if this node has at some point (and may still have)
     // display:none or display:contents children.
     NodeMayHaveChildrenWithLayoutBoxesDisabled,
+    // Set if this element has been matched as an anchor of a :has() selector.
+    NodeAffectedByHas,
     // Guard value
     BooleanFlagCount
   };
@@ -1672,6 +1674,8 @@ public:
   void ClearPointerLock() { ClearBoolFlag(ElementHasPointerLock); }
   bool MayHaveAnimations() { return GetBoolFlag(ElementHasAnimations); }
   void SetMayHaveAnimations() { SetBoolFlag(ElementHasAnimations); }
+  bool IsAffectedByHas() const { return GetBoolFlag(NodeAffectedByHas); }
+  void SetAffectedByHas() { SetBoolFlag(NodeAffectedByHas); }
   void SetHasValidDir() { SetBoolFlag(NodeHasValidDirAttribute); }
   void ClearHasValidDir() { ClearBoolFlag(NodeHasValidDirAttribute); }
   bool HasValidDir() const { return GetBoolFlag(NodeHasValidDirAttribute); }
