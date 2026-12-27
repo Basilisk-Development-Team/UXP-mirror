@@ -5032,9 +5032,17 @@ nsDisplayBackdropFilter::BuildLayer(nsDisplayListBuilder* aBuilder,
   }
 
   container->SetBackdropFilters(ops);
-  nsRect frameRect(ToReferenceFrame(), mFrame->GetSize());
   gfx::Rect backdropBounds =
-    NSRectToRect(frameRect, appUnitsPerDevPixel);
+    NSRectToRect(nsRect(nsPoint(0, 0), mFrame->GetSize()), appUnitsPerDevPixel);
+  if (mFrame->IsTransformed()) {
+    gfx::Matrix4x4 transform =
+      nsDisplayTransform::GetResultingTransformMatrix(
+        mFrame, nsPoint(0, 0), appUnitsPerDevPixel, 0);
+    backdropBounds = transform.TransformBounds(backdropBounds);
+  }
+  backdropBounds.MoveBy(
+    NSAppUnitsToFloatPixels(ToReferenceFrame().x, appUnitsPerDevPixel),
+    NSAppUnitsToFloatPixels(ToReferenceFrame().y, appUnitsPerDevPixel));
   backdropBounds.Scale(newContainerParameters.mXScale,
                        newContainerParameters.mYScale);
   backdropBounds.MoveBy(-newContainerParameters.mOffset.x,
