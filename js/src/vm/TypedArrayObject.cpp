@@ -906,7 +906,11 @@ class TypedArrayObjectTemplate : public TypedArrayObject
             buffer = static_cast<ArrayBufferObjectMaybeShared*>(&AsSharedArrayBuffer(bufobj));
         }
 
-        if (byteOffset > buffer->byteLength() || byteOffset % sizeof(NativeType) != 0) {
+        // Another thread can make a growable shared buffer longer at any time, so
+        // all the checks have to use the same length.
+        uint32_t bufferByteLength = buffer->byteLength();
+
+        if (byteOffset > bufferByteLength || byteOffset % sizeof(NativeType) != 0) {
             JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
                                       JSMSG_TYPED_ARRAY_CONSTRUCT_BOUNDS);
             return nullptr; // invalid byteOffset
@@ -915,8 +919,8 @@ class TypedArrayObjectTemplate : public TypedArrayObject
         bool lengthTracking = false;
         uint32_t len;
         if (lengthInt == -1) {
-            len = (buffer->byteLength() - byteOffset) / sizeof(NativeType);
-            if (len * sizeof(NativeType) != buffer->byteLength() - byteOffset) {
+            len = (bufferByteLength - byteOffset) / sizeof(NativeType);
+            if (len * sizeof(NativeType) != bufferByteLength - byteOffset) {
                 JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
                                           JSMSG_TYPED_ARRAY_CONSTRUCT_BOUNDS);
                 return nullptr; // given byte array doesn't map exactly to sizeof(NativeType) * N
@@ -939,7 +943,7 @@ class TypedArrayObjectTemplate : public TypedArrayObject
             return nullptr; // overflow when calculating byteOffset + len * sizeof(NativeType)
         }
 
-        if (arrayByteLength + byteOffset > buffer->byteLength()) {
+        if (arrayByteLength + byteOffset > bufferByteLength) {
             JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
                                       JSMSG_TYPED_ARRAY_CONSTRUCT_BOUNDS);
             return nullptr; // byteOffset + len is too big for the arraybuffer
@@ -1142,7 +1146,12 @@ template <typename NativeType>
         return result.fail(JSMSG_TYPED_ARRAY_DETACHED);
     }
 
-    // Steps 9-12 are enforced by the caller.
+    // Steps 9-12 are enforced by the caller, but converting the value can have
+    // run code which made the buffer shorter since then. Like the caller, ignore
+    // elements which are out of range.
+    if (index >= obj->as<TypedArrayObject>().length()) {
+        return result.succeed();
+    }
 
     // Steps 7, 13-16.
     TypedArrayObjectTemplate<NativeType>::setIndex(obj->as<TypedArrayObject>(),
@@ -1366,7 +1375,7 @@ TypedArrayObjectTemplate<T>::fromTypedArray(JSContext* cx, HandleObject other, b
     Rooted<ArrayBufferObject*> buffer(cx);
     if (ArrayTypeID() == srcType) {
         // Step 16.a.
-        uint32_t srcLength = srcArray->byteLength();
+        uint32_t srcLength = elementLength * BYTES_PER_ELEMENT;
 
         // Steps 16.b-c.
         if (!CloneArrayBufferNoCopy(cx, srcData, isWrapped, srcByteOffset, srcLength, override,
@@ -1405,7 +1414,12 @@ TypedArrayObjectTemplate<T>::fromTypedArray(JSContext* cx, HandleObject other, b
         return nullptr;
 
     // Steps 17.e-h or 24.1.1.4 step 8.
-    if (!TypedArrayMethods<TypedArrayObject>::setFromTypedArray(cx, obj, srcArray))
+    //
+    // The source can have another length than in step 9 now: getting the species
+    // constructor can run code which resizes its buffer, and another thread can
+    // make a shared buffer longer. |obj| only has room for |elementLength|.
+    uint32_t copyLength = Min(elementLength, srcArray->length());
+    if (!TypedArrayMethods<TypedArrayObject>::setFromTypedArray(cx, obj, srcArray, copyLength))
         return nullptr;
 
     // Step 22.

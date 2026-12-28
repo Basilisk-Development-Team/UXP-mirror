@@ -308,30 +308,34 @@ class ElementSpecific
 
   public:
     /*
-     * Copy |source|'s elements into |target|, starting at |target[offset]|.
-     * Act as if the assignments occurred from a fresh copy of |source|, in
-     * case the two memory ranges overlap.
+     * Copy the first |count| elements of |source| into |target|, starting at
+     * |target[offset]|. Act as if the assignments occurred from a fresh copy of
+     * |source|, in case the two memory ranges overlap.
+     *
+     * The caller has checked that |count| elements fit. The length of |source|
+     * must not be used instead, because another thread can make a growable
+     * shared buffer longer at any time.
      */
     static bool
     setFromTypedArray(JSContext* cx,
                       Handle<SomeTypedArray*> target, HandleObject source,
-                      uint32_t offset)
+                      uint32_t count, uint32_t offset)
     {
         MOZ_ASSERT(SpecificArray::ArrayTypeID() == target->type(),
                    "calling wrong setFromTypedArray specialization");
 
         MOZ_ASSERT(offset <= target->length());
-        MOZ_ASSERT(source->as<TypedArrayObject>().length() <= target->length() - offset);
+        MOZ_ASSERT(count <= target->length() - offset);
+        MOZ_ASSERT(count <= source->as<TypedArrayObject>().length());
 
         if (source->is<SomeTypedArray>()) {
             Rooted<SomeTypedArray*> src(cx, source.as<SomeTypedArray>());
             if (SomeTypedArray::sameBuffer(target, src))
-                return setFromOverlappingTypedArray(cx, target, src, offset);
+                return setFromOverlappingTypedArray(cx, target, src, count, offset);
         }
 
         SharedMem<T*> dest =
             target->template as<TypedArrayObject>().viewDataEither().template cast<T*>() + offset;
-        uint32_t count = source->as<TypedArrayObject>().length();
 
         if (source->as<TypedArrayObject>().type() == target->type()) {
             Ops::podCopy(dest, source->as<TypedArrayObject>().viewDataEither().template cast<T*>(),
@@ -436,7 +440,12 @@ class ElementSpecific
         if (source->isNative()) {
             // Attempt fast-path infallible conversion of dense elements up to
             // the first potentially side-effectful lookup or conversion.
-            uint32_t bound = Min(source->as<NativeObject>().getDenseInitializedLength(), len);
+            // Getting the length of |source| can have run code which made the
+            // buffer of |target| shorter, or detached it.
+            uint32_t targetLength = target->length();
+            uint32_t room = offset < targetLength ? targetLength - offset : 0;
+            uint32_t bound = Min(Min(source->as<NativeObject>().getDenseInitializedLength(), len),
+                                 room);
 
             SharedMem<T*> dest =
                 target->template as<TypedArrayObject>().viewDataEither().template cast<T*>() + offset;
@@ -464,9 +473,10 @@ class ElementSpecific
             if (!valueToNative(cx, v, &n))
                 return false;
 
-            len = Min(len, target->length());
-            if (i >= len)
-                break;
+            // Elements which don't fit any more are not written, but the others
+            // still have to be read and converted, because scripts can see that.
+            if (offset + i >= target->length())
+                continue;
 
             // Compute every iteration in case getElement/valueToNative is wacky.
             SharedMem<T*> dest =
@@ -541,7 +551,7 @@ class ElementSpecific
     setFromOverlappingTypedArray(JSContext* cx,
                                  Handle<SomeTypedArray*> target,
                                  Handle<SomeTypedArray*> source,
-                                 uint32_t offset)
+                                 uint32_t len, uint32_t offset)
     {
         MOZ_ASSERT(SpecificArray::ArrayTypeID() == target->type(),
                    "calling wrong setFromTypedArray specialization");
@@ -550,11 +560,11 @@ class ElementSpecific
                    "undesirable to use this method");
 
         MOZ_ASSERT(offset <= target->length());
-        MOZ_ASSERT(source->length() <= target->length() - offset);
+        MOZ_ASSERT(len <= target->length() - offset);
+        MOZ_ASSERT(len <= source->length());
 
         SharedMem<T*> dest =
             target->template as<TypedArrayObject>().viewDataEither().template cast<T*>() + offset;
-        uint32_t len = source->length();
 
         if (source->type() == target->type()) {
             SharedMem<T*> src =
@@ -794,12 +804,13 @@ class TypedArrayMethods
                 return false;
             }
 
-            if (source->length() > targetLength - offset) {
+            uint32_t sourceLength = source->length();
+            if (sourceLength > targetLength - offset) {
                 JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr, JSMSG_BAD_ARRAY_LENGTH);
                 return false;
             }
 
-            if (!setFromTypedArray(cx, target, arg0, offset))
+            if (!setFromTypedArray(cx, target, arg0, sourceLength, offset))
                 return false;
         } else {
             uint32_t len;
@@ -821,7 +832,7 @@ class TypedArrayMethods
 
     static bool
     setFromTypedArray(JSContext* cx, Handle<SomeTypedArray*> target, HandleObject source,
-                      uint32_t offset = 0)
+                      uint32_t count, uint32_t offset = 0)
     {
         MOZ_ASSERT(source->is<TypedArrayObject>(), "use setFromNonTypedArray");
 
@@ -849,48 +860,48 @@ class TypedArrayMethods
          switch (target->type()) {
            case Scalar::Int8:
              if (isShared)
-                 return ElementSpecific<Int8ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Int8ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Int8ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Int8ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Uint8:
              if (isShared)
-                 return ElementSpecific<Uint8ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Uint8ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Uint8ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Uint8ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Int16:
              if (isShared)
-                 return ElementSpecific<Int16ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Int16ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Int16ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Int16ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Uint16:
              if (isShared)
-                 return ElementSpecific<Uint16ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Uint16ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Uint16ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Uint16ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Int32:
              if (isShared)
-                 return ElementSpecific<Int32ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Int32ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Int32ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Int32ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Uint32:
              if (isShared)
-                 return ElementSpecific<Uint32ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Uint32ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Uint32ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Uint32ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::BigInt64:
              if (isShared)
-                 return ElementSpecific<BigInt64ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-               return ElementSpecific<BigInt64ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<BigInt64ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+               return ElementSpecific<BigInt64ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::BigUint64:
              if (isShared)
-                 return ElementSpecific<BigUint64ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-               return ElementSpecific<BigUint64ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<BigUint64ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+               return ElementSpecific<BigUint64ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Float32:
              if (isShared)
-                 return ElementSpecific<Float32ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Float32ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Float32ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Float32ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Float64:
              if (isShared)
-                 return ElementSpecific<Float64ArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Float64ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Float64ArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Float64ArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Uint8Clamped:
              if (isShared)
-                 return ElementSpecific<Uint8ClampedArrayType, SharedOps>::setFromTypedArray(cx, target, source, offset);
-             return ElementSpecific<Uint8ClampedArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, offset);
+                 return ElementSpecific<Uint8ClampedArrayType, SharedOps>::setFromTypedArray(cx, target, source, count, offset);
+             return ElementSpecific<Uint8ClampedArrayType, UnsharedOps>::setFromTypedArray(cx, target, source, count, offset);
            case Scalar::Int64:
            case Scalar::MaxTypedArrayViewType:
              break;
