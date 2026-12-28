@@ -1456,6 +1456,13 @@ public:
     return mReadyState;
   }
 
+  /**
+   * Notify that a content node is about to change state. This must happen
+   * under a scriptblocker but NOT within a begin/end update.
+   */
+  virtual void ContentStateWillChange(nsIContent* aContent,
+                                      mozilla::EventStates aStateMask) {}
+
   // notify that a content node changed state.  This must happen under
   // a scriptblocker but NOT within a begin/end update.
   virtual void ContentStateChanged(nsIContent* aContent,

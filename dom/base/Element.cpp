@@ -225,17 +225,21 @@ void
 Element::UpdateState(bool aNotify)
 {
   EventStates oldState = mState;
-  mState = IntrinsicState() | (oldState & ESM_MANAGED_STATES);
+  EventStates newState = IntrinsicState() | (oldState & ESM_MANAGED_STATES);
   if (aNotify) {
-    EventStates changedStates = oldState ^ mState;
+    EventStates changedStates = oldState ^ newState;
     if (!changedStates.IsEmpty()) {
       nsIDocument* doc = GetComposedDoc();
       if (doc) {
         nsAutoScriptBlocker scriptBlocker;
+        doc->ContentStateWillChange(this, changedStates);
+        mState = newState;
         doc->ContentStateChanged(this, changedStates);
+        return;
       }
     }
   }
+  mState = newState;
 }
 
 void

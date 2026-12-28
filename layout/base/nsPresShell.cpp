@@ -4141,6 +4141,17 @@ PresShell::CharacterDataChanged(nsIDocument *aDocument,
 }
 
 void
+PresShell::ContentStateWillChange(nsIDocument* aDocument,
+                                  nsIContent* aContent,
+                                  EventStates aStateMask)
+{
+  if (mIsDocumentGone || !mDidInitialize || !mPresContext) {
+    return;
+  }
+  mPresContext->RestyleManager()->ContentStateWillChange(aContent, aStateMask);
+}
+
+void
 PresShell::ContentStateChanged(nsIDocument* aDocument,
                                nsIContent* aContent,
                                EventStates aStateMask)
@@ -4309,6 +4320,20 @@ PresShell::ContentInserted(nsIDocument* aDocument,
   }
 
   VERIFY_STYLE_TREE;
+}
+
+void
+PresShell::ContentWillBeRemoved(nsIDocument* aDocument,
+                                nsIContent* aContainer,
+                                nsIContent* aChild,
+                                int32_t aIndexInContainer,
+                                nsIContent* aPreviousSibling)
+{
+  if (mIsDocumentGone || !mDidInitialize || !mPresContext) {
+    return;
+  }
+  nsINode* container = NODE_FROM(aContainer, aDocument);
+  mPresContext->RestyleManager()->ContentWillBeRemoved(container, aChild);
 }
 
 void

@@ -2008,6 +2008,10 @@ nsINode::doRemoveChildAt(uint32_t aIndex, bool aNotify,
 
   nsIContent* previousSibling = aKid->GetPreviousSibling();
 
+  if (aNotify) {
+    nsNodeUtils::ContentWillBeRemoved(this, aKid, aIndex, previousSibling);
+  }
+
   if (GetFirstChild() == aKid) {
     mFirstChild = aKid->GetNextSibling();
   }

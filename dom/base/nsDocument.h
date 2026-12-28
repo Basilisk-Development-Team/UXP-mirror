@@ -545,6 +545,8 @@ public:
   virtual void SetReadyStateInternal(ReadyState rs,
                                      bool updateTimingInformation = true) override;
 
+  virtual void ContentStateWillChange(nsIContent* aContent,
+                                      EventStates aStateMask) override;
   virtual void ContentStateChanged(nsIContent* aContent,
                                    mozilla::EventStates aStateMask)
                                      override;

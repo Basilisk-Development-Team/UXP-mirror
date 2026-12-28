@@ -317,6 +317,8 @@ public:
   // Restyle affected :has() anchors, retaining normal mutation invalidation.
   // With no state/attribute, aNode is the container of a content mutation.
   // Class changes are compared before mutation, while both values are known.
+  void ContentStateWillChange(nsIContent* aContent, EventStates aStateMask);
+  void ContentWillBeRemoved(nsINode* aContainer, nsIContent* aChild);
   inline void RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint,
                                    const nsTArray<nsCSSSelector*>& aAnchors,
                                    bool aAllAnchors,

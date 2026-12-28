@@ -553,6 +553,20 @@ RestyleManager::RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint,
 }
 
 void
+RestyleManager::ContentStateWillChange(nsIContent* aContent,
+                                       EventStates aStateMask)
+{
+  // Hook ready for pre/post :has() state flip detection.
+}
+
+void
+RestyleManager::ContentWillBeRemoved(nsINode* aContainer,
+                                     nsIContent* aChild)
+{
+  // Hook ready for pre/post :has() removal flip detection.
+}
+
+void
 RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
                                               EventStates aStateMask,
                                               nsIAtom* aAttribute,
