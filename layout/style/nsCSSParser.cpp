@@ -1805,10 +1805,10 @@ protected:
   bool ParseImageOrientation(nsCSSValue& aAngle);
   bool ParseImageRect(nsCSSValue& aImage);
   bool ParseElement(nsCSSValue& aValue);
-  bool ParseColorStop(nsCSSValueGradient* aGradient);
+  bool ParseColorStop(nsCSSValueGradient* aGradient, bool aAngular = false);
 
   enum GradientParsingFlags {
-    eGradient_Repeating    = 1 << 0, // repeating-{linear|radial}-gradient
+    eGradient_Repeating    = 1 << 0, // repeating-{linear|radial|conic}-gradient
     eGradient_MozLegacy    = 1 << 1, // -moz-{linear|radial}-gradient
     eGradient_WebkitLegacy = 1 << 2, // -webkit-{linear|radial}-gradient
 
@@ -1817,11 +1817,13 @@ protected:
   };
   bool ParseLinearGradient(nsCSSValue& aValue, uint8_t aFlags);
   bool ParseRadialGradient(nsCSSValue& aValue, uint8_t aFlags);
+  bool ParseConicGradient(nsCSSValue& aValue, uint8_t aFlags);
   CSSParseResult ParseGradientInterpolationMethod();
   bool IsLegacyGradientLine(const nsCSSTokenType& aType,
                             const nsString& aId);
   bool ParseGradientColorStops(nsCSSValueGradient* aGradient,
-                               nsCSSValue& aValue);
+                               nsCSSValue& aValue,
+                               bool aAngular = false);
 
   // For the ancient "-webkit-gradient(linear|radial, ...)" syntax:
   bool ParseWebkitGradientPointComponent(nsCSSValue& aComponent,
@@ -10463,6 +10465,12 @@ CSSParserImpl::ParseVariant(nsCSSValue& aValue,
       }
       return CSSParseResult::Ok;
     }
+    if (tmp.LowerCaseEqualsLiteral("conic-gradient")) {
+      if (!ParseConicGradient(aValue, gradientFlags)) {
+        return CSSParseResult::Error;
+      }
+      return CSSParseResult::Ok;
+    }
     if ((gradientFlags == eGradient_WebkitLegacy) &&
         tmp.LowerCaseEqualsLiteral("gradient")) {
       // Note: we check gradientFlags using '==' to select *exactly*
@@ -12770,9 +12778,11 @@ CSSParserImpl::ParsePlaceSelf()
 
 // <color-stop> : <color> [ <percentage> | <length> ]? [ <percentage> | <length> ]?
 bool
-CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient)
+CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient, bool aAngular)
 {
   nsCSSValueGradientStop* stop = aGradient->mStops.AppendElement();
+  const uint32_t locationMask =
+    VARIANT_LP | VARIANT_CALC | (aAngular ? VARIANT_ANGLE : 0);
   CSSParseResult result = ParseVariant(stop->mColor, VARIANT_COLOR, nullptr);
   if (result == CSSParseResult::Error) {
     return false;
@@ -12784,7 +12794,7 @@ CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient)
 
   // Stop positions do not have to fall between the starting-point and
   // ending-point, so we don't use ParseNonNegativeVariant.
-  result = ParseVariant(stop->mLocation, VARIANT_LP | VARIANT_CALC, nullptr);
+  result = ParseVariant(stop->mLocation, locationMask, nullptr);
   if (result == CSSParseResult::Error) {
     return false;
   } else if (result == CSSParseResult::NotFound) {
@@ -12801,7 +12811,7 @@ CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient)
   // again, causing unnecessary array element juggling.
   // See issue #2720
   nsCSSValueGradientStop* stop2 = aGradient->mStops.AppendElement();
-  result = ParseVariant(stop2->mLocation, VARIANT_LP | VARIANT_CALC, nullptr);
+  result = ParseVariant(stop2->mLocation, locationMask, nullptr);
   if (result != CSSParseResult::NotFound) {
     if (result == CSSParseResult::Error) {
       // We didn't get a parseable stop, remove the additional stop again and throw.
@@ -12898,6 +12908,7 @@ IsBoxPositionStrictlyEdgeKeywords(nsCSSValuePair& aPosition)
 // <gradient>
 //    : linear-gradient( <linear-gradient-line>? <color-stops> ')'
 //    | radial-gradient( <radial-gradient-line>? <color-stops> ')'
+//    | conic-gradient( <conic-gradient-line>? <color-stops> ')'
 //
 // <linear-gradient-line> : [ to [left | right] || [top | bottom] ] ,
 //                        | <legacy-gradient-line>
@@ -12910,6 +12921,11 @@ IsBoxPositionStrictlyEdgeKeywords(nsCSSValuePair& aPosition)
 //
 // <legacy-gradient-line> : [ <position> || <angle>] ,
 //
+// <conic-gradient-line> : [ from <angle> ]? [ at <position> ]? ,
+//
+// There is no legacy gradient line for conic gradients; the header above is
+// used for every prefix, and `from` always precedes `at`.
+//
 // <legacy-shape-size> : [ <shape> || <legacy-size> ] ,
 // <legacy-size> : closest-side | closest-corner | farthest-side
 //               | farthest-corner | contain | cover
@@ -12920,7 +12936,8 @@ CSSParserImpl::ParseLinearGradient(nsCSSValue& aValue,
                                    uint8_t aFlags)
 {
   RefPtr<nsCSSValueGradient> cssGradient
-    = new nsCSSValueGradient(false, aFlags & eGradient_Repeating);
+    = new nsCSSValueGradient(nsCSSValueGradient::eGradientType_Linear,
+                             aFlags & eGradient_Repeating);
 
   if (!GetToken(true)) {
     return false;
@@ -13047,7 +13064,8 @@ CSSParserImpl::ParseRadialGradient(nsCSSValue& aValue,
                                    uint8_t aFlags)
 {
   RefPtr<nsCSSValueGradient> cssGradient
-    = new nsCSSValueGradient(true, aFlags & eGradient_Repeating);
+    = new nsCSSValueGradient(nsCSSValueGradient::eGradientType_Radial,
+                             aFlags & eGradient_Repeating);
 
   // [ <shape> || <size> ]
   bool haveShape =
@@ -13259,23 +13277,97 @@ CSSParserImpl::IsLegacyGradientLine(const nsCSSTokenType& aType,
 }
 
 bool
-CSSParserImpl::ParseGradientColorStops(nsCSSValueGradient* aGradient,
-                                       nsCSSValue& aValue)
+CSSParserImpl::ParseConicGradient(nsCSSValue& aValue,
+                                  uint8_t aFlags)
 {
-  // At least two color stops are required
-  if (!ParseColorStop(aGradient) ||
-      !ExpectSymbol(',', true) ||
-      !ParseColorStop(aGradient)) {
+  RefPtr<nsCSSValueGradient> cssGradient
+    = new nsCSSValueGradient(nsCSSValueGradient::eGradientType_Conic,
+                             aFlags & eGradient_Repeating);
+
+  // [ [ from <angle> ]? [ at <position> ]? ] || <color-interpolation-method>
+  // The clause is optional in its entirety, but if any of it is present the
+  // trailing comma is mandatory. The three parts may appear in any order.
+  bool haveFrom = false;
+  bool haveAt = false;
+  bool haveIn = false;
+  bool haveHeader = false;
+
+  for (;;) {
+    if (!GetToken(true)) {
+      return false;
+    }
+
+    if (mToken.mType != eCSSToken_Ident) {
+      break;
+    }
+
+    if (!haveFrom && mToken.mIdent.LowerCaseEqualsLiteral("from")) {
+      if (!ParseSingleTokenVariant(cssGradient->mAngle, VARIANT_ANGLE, nullptr)) {
+        SkipUntil(')');
+        return false;
+      }
+      haveFrom = true;
+    } else if (!haveAt && mToken.mIdent.LowerCaseEqualsLiteral("at")) {
+      // Unlike `to`, `at` does allow an explicit center.
+      if (!ParseBoxPositionValues(cssGradient->mBgPos, false)) {
+        SkipUntil(')');
+        return false;
+      }
+      haveAt = true;
+    } else if (!haveIn && mToken.mIdent.LowerCaseEqualsLiteral("in")) {
+      // The parser expects to read the `in` token itself.
+      UngetToken();
+      if (ParseGradientInterpolationMethod() == CSSParseResult::Error) {
+        SkipUntil(')');
+        return false;
+      }
+      haveIn = true;
+    } else {
+      break;
+    }
+    haveHeader = true;
+  }
+
+  if (haveHeader) {
+    if (mToken.mType != eCSSToken_Symbol || mToken.mSymbol != ',') {
+      SkipUntil(')');
+      return false;
+    }
+  } else {
+    // No header at all; the token we hold is the first color stop.
+    UngetToken();
+  }
+
+  return ParseGradientColorStops(cssGradient, aValue, /* aAngular */ true);
+}
+
+bool
+CSSParserImpl::ParseGradientColorStops(nsCSSValueGradient* aGradient,
+                                       nsCSSValue& aValue,
+                                       bool aAngular)
+{
+  if (!ParseColorStop(aGradient, aAngular)) {
     SkipUntil(')');
     return false;
   }
 
-  // Additional color stops
-  while (ExpectSymbol(',', true)) {
-    if (!ParseColorStop(aGradient)) {
+  if (ExpectSymbol(',', true)) {
+    // At least two color stops are required, except for conic gradients,
+    // which may specify only one.
+    if (!ParseColorStop(aGradient, aAngular)) {
       SkipUntil(')');
       return false;
     }
+    // Additional color stops
+    while (ExpectSymbol(',', true)) {
+      if (!ParseColorStop(aGradient, aAngular)) {
+        SkipUntil(')');
+        return false;
+      }
+    }
+  } else if (!aAngular) {
+    SkipUntil(')');
+    return false;
   }
 
   if (!ExpectSymbol(')', true)) {
@@ -13583,7 +13675,7 @@ CSSParserImpl::FinalizeLinearWebkitGradient(nsCSSValueGradient* aGradient,
                                             const nsCSSValuePair& aStartPoint,
                                             const nsCSSValuePair& aEndPoint)
 {
-  MOZ_ASSERT(!aGradient->mIsRadial, "passed-in gradient must be linear");
+  MOZ_ASSERT(aGradient->IsLinear(), "passed-in gradient must be linear");
 
   // If the start & end points have the same Y-coordinate, then we can treat
   // this as a horizontal gradient progressing towards the center of the left
@@ -13642,7 +13734,7 @@ CSSParserImpl::FinalizeRadialWebkitGradient(nsCSSValueGradient* aGradient,
                                             const float aFirstRadius,
                                             const float aSecondRadius)
 {
-  MOZ_ASSERT(aGradient->mIsRadial, "passed-in gradient must be radial");
+  MOZ_ASSERT(aGradient->IsRadial(), "passed-in gradient must be radial");
 
   // NOTE: -webkit-gradient(radial, ...) has *two arbitrary circles*, with the
   // gradient stretching between the circles' edges.  In contrast, the standard
@@ -13742,7 +13834,9 @@ CSSParserImpl::ParseWebkitGradient(nsCSSValue& aValue)
 
   // Construct a nsCSSValueGradient object, and parse color stops into it:
   RefPtr<nsCSSValueGradient> cssGradient =
-    new nsCSSValueGradient(isRadial, false /* aIsRepeating */);
+    new nsCSSValueGradient(isRadial ? nsCSSValueGradient::eGradientType_Radial
+                                    : nsCSSValueGradient::eGradientType_Linear,
+                           false /* aIsRepeating */);
 
   if (!ParseWebkitGradientColorStops(cssGradient) ||
       !ExpectSymbol(')', true)) {
@@ -15185,20 +15279,26 @@ CSSParserImpl::IsFunctionTokenValidForImageLayerImage(
 
   return funcName.LowerCaseEqualsLiteral("linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("repeating-linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("repeating-radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("repeating-conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("-moz-conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-repeating-linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-repeating-radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("-moz-repeating-conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-image-rect") ||
     funcName.LowerCaseEqualsLiteral("-moz-element") ||
     (sWebkitPrefixedAliasesEnabled &&
      (funcName.LowerCaseEqualsLiteral("-webkit-gradient") ||
       funcName.LowerCaseEqualsLiteral("-webkit-linear-gradient") ||
       funcName.LowerCaseEqualsLiteral("-webkit-radial-gradient") ||
+      funcName.LowerCaseEqualsLiteral("-webkit-conic-gradient") ||
       funcName.LowerCaseEqualsLiteral("-webkit-repeating-linear-gradient") ||
-      funcName.LowerCaseEqualsLiteral("-webkit-repeating-radial-gradient")));
+      funcName.LowerCaseEqualsLiteral("-webkit-repeating-radial-gradient") ||
+      funcName.LowerCaseEqualsLiteral("-webkit-repeating-conic-gradient")));
 }
 
 bool

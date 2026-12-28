@@ -2109,14 +2109,16 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
     if (gradient->mIsRepeating) {
       aResult.AppendLiteral("repeating-");
     }
-    if (gradient->mIsRadial) {
+    if (gradient->IsRadial()) {
       aResult.AppendLiteral("radial-gradient(");
+    } else if (gradient->IsConic()) {
+      aResult.AppendLiteral("conic-gradient(");
     } else {
       aResult.AppendLiteral("linear-gradient(");
     }
 
     bool needSep = false;
-    if (gradient->mIsRadial && !gradient->mIsLegacySyntax) {
+    if (gradient->IsRadial() && !gradient->mIsLegacySyntax) {
       if (!gradient->mIsExplicitSize) {
         if (gradient->GetRadialShape().GetUnit() != eCSSUnit_None) {
           MOZ_ASSERT(gradient->GetRadialShape().GetUnit() ==
@@ -2156,7 +2158,32 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
         needSep = true;
       }
     }
-    if (!gradient->mIsRadial && !gradient->mIsLegacySyntax) {
+    if (gradient->IsConic()) {
+      if (gradient->mAngle.GetUnit() != eCSSUnit_None) {
+        aResult.AppendLiteral("from ");
+        gradient->mAngle.AppendToString(aProperty, aResult, aSerialization);
+        needSep = true;
+      }
+      if (gradient->mBgPos.mXValue.GetUnit() != eCSSUnit_None ||
+          gradient->mBgPos.mYValue.GetUnit() != eCSSUnit_None) {
+        if (needSep) {
+          aResult.Append(' ');
+        }
+        aResult.AppendLiteral("at ");
+        if (gradient->mBgPos.mXValue.GetUnit() != eCSSUnit_None) {
+          gradient->mBgPos.mXValue.AppendToString(eCSSProperty_background_position_x,
+                                                  aResult, aSerialization);
+          if (gradient->mBgPos.mYValue.GetUnit() != eCSSUnit_None) {
+            aResult.Append(' ');
+          }
+        }
+        if (gradient->mBgPos.mYValue.GetUnit() != eCSSUnit_None) {
+          gradient->mBgPos.mYValue.AppendToString(eCSSProperty_background_position_y,
+                                                  aResult, aSerialization);
+        }
+        needSep = true;
+      }
+    } else if (gradient->IsLinear() && !gradient->mIsLegacySyntax) {
       if (gradient->mBgPos.mXValue.GetUnit() != eCSSUnit_None ||
           gradient->mBgPos.mYValue.GetUnit() != eCSSUnit_None) {
         MOZ_ASSERT(gradient->mAngle.GetUnit() == eCSSUnit_None);
@@ -2185,7 +2212,7 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
       if (needSep) {
         aResult.Append(' ');
       }
-      if (gradient->mIsRadial && !gradient->mIsLegacySyntax) {
+      if (gradient->IsRadial() && !gradient->mIsLegacySyntax) {
         aResult.AppendLiteral("at ");
       }
       if (gradient->mBgPos.mXValue.GetUnit() != eCSSUnit_None) {
@@ -2206,7 +2233,7 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
       needSep = true;
     }
 
-    if (gradient->mIsRadial && gradient->mIsLegacySyntax &&
+    if (gradient->IsRadial() && gradient->mIsLegacySyntax &&
         (gradient->GetRadialShape().GetUnit() != eCSSUnit_None ||
          gradient->GetRadialSize().GetUnit() != eCSSUnit_None)) {
       MOZ_ASSERT(!gradient->mIsExplicitSize);
@@ -3552,9 +3579,9 @@ nsCSSValueGradientStop::SizeOfExcludingThis(mozilla::MallocSizeOf aMallocSizeOf)
   return n;
 }
 
-nsCSSValueGradient::nsCSSValueGradient(bool aIsRadial,
+nsCSSValueGradient::nsCSSValueGradient(GradientType aType,
                                        bool aIsRepeating)
-  : mIsRadial(aIsRadial),
+  : mType(aType),
     mIsRepeating(aIsRepeating),
     mIsLegacySyntax(false),
     mIsExplicitSize(false),

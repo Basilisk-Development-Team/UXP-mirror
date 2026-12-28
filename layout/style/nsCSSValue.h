@@ -1734,10 +1734,20 @@ public:
 };
 
 struct nsCSSValueGradient final {
-  nsCSSValueGradient(bool aIsRadial, bool aIsRepeating);
+  enum GradientType {
+    eGradientType_Linear,
+    eGradientType_Radial,
+    eGradientType_Conic
+  };
 
-  // true if gradient is radial, false if it is linear
-  bool mIsRadial;
+  nsCSSValueGradient(GradientType aType, bool aIsRepeating);
+
+  GradientType mType;
+
+  bool IsLinear() const { return mType == eGradientType_Linear; }
+  bool IsRadial() const { return mType == eGradientType_Radial; }
+  bool IsConic()  const { return mType == eGradientType_Conic; }
+
   bool mIsRepeating;
   bool mIsLegacySyntax;
   bool mIsExplicitSize;
@@ -1745,7 +1755,7 @@ struct nsCSSValueGradient final {
   nsCSSValuePair mBgPos;
   nsCSSValue mAngle;
 
-  // Only meaningful if mIsRadial is true
+  // Only meaningful if the gradient is radial
 private:
   nsCSSValue mRadialValues[2];
 public:
@@ -1794,7 +1804,7 @@ public:
 
   bool operator==(const nsCSSValueGradient& aOther) const
   {
-    if (mIsRadial != aOther.mIsRadial ||
+    if (mType != aOther.mType ||
         mIsRepeating != aOther.mIsRepeating ||
         mIsLegacySyntax != aOther.mIsLegacySyntax ||
         mIsExplicitSize != aOther.mIsExplicitSize ||

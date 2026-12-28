@@ -2614,6 +2614,97 @@ ClampColorStops(nsTArray<ColorStop>& aStops)
   }
 }
 
+// Rasterize a conic gradient into a surface the size of aDest, in device
+// pixels, with the tile origin at the surface origin. The caller must use an
+// identity pattern matrix, since the surface is already in tile space.
+//
+// This is the only gradient kind cairo cannot express, so it is the only one
+// that needs a surface. The per-pixel atan2 is the expensive part; a surface
+// cache keyed on the gradient and the tile size is the obvious follow-up.
+static Color
+InterpolateConicStop(const nsTArray<gfx::GradientStop>& aStops, double aT)
+{
+  if (aT <= aStops[0].offset) {
+    return aStops[0].color;
+  }
+  for (size_t i = 1; i < aStops.Length(); i++) {
+    if (aT <= aStops[i].offset) {
+      double delta = aStops[i].offset - aStops[i - 1].offset;
+      if (delta < 1e-9) {
+        return aStops[i].color;
+      }
+      return InterpolateColor(aStops[i - 1].color, aStops[i].color,
+                              float((aT - aStops[i - 1].offset) / delta));
+    }
+  }
+  return aStops.LastElement().color;
+}
+
+static already_AddRefed<gfxPattern>
+CreateConicGradientPattern(nsStyleGradient* aGradient,
+                           const nsTArray<gfx::GradientStop>& aStops,
+                           const gfxPoint& aCenter,
+                           double aScale,
+                           const nsRect& aDest,
+                           nscoord aAppUnitsPerDevPixel)
+{
+  if (aStops.Length() < 1 || aScale <= 0.0) {
+    return nullptr;
+  }
+
+  IntSize size(NS_lround(double(aDest.width) / aAppUnitsPerDevPixel),
+               NS_lround(double(aDest.height) / aAppUnitsPerDevPixel));
+  if (size.width <= 0 || size.height <= 0) {
+    return nullptr;
+  }
+
+  RefPtr<DataSourceSurface> surface =
+    Factory::CreateDataSourceSurface(size, SurfaceFormat::B8G8R8A8);
+  if (!surface) {
+    return nullptr;
+  }
+
+  DataSourceSurface::MappedSurface map;
+  if (!surface->Map(DataSourceSurface::MapType::WRITE, &map)) {
+    return nullptr;
+  }
+
+  // CSS conic angles run clockwise from straight up, and device y grows down,
+  // so the screen angle of an offset is atan2(dx, -dy).
+  double startAngle = aGradient->mAngle.IsAngleValue()
+                        ? aGradient->mAngle.GetAngleValueInRadians()
+                        : 0.0;
+  double cx = aCenter.x * aScale;
+  double cy = aCenter.y * aScale;
+  bool repeat = aGradient->mRepeating;
+
+  for (int32_t y = 0; y < size.height; y++) {
+    uint32_t* row = reinterpret_cast<uint32_t*>(map.mData + y * map.mStride);
+    double dy = y + 0.5 - cy;
+    for (int32_t x = 0; x < size.width; x++) {
+      double dx = x + 0.5 - cx;
+      double t = (atan2(dx, -dy) - startAngle) / (2.0 * M_PI);
+      t -= floor(t);
+      Color color = InterpolateConicStop(aStops, t);
+      if (!repeat) {
+        // Non-repeating stops are clamped, which InterpolateConicStop already
+        // does; nothing else to apply here.
+      }
+      uint8_t alpha = uint8_t(std::min(1.0f, std::max(0.0f, color.a)) * 255.0f + 0.5f);
+      uint8_t red = uint8_t(std::min(1.0f, std::max(0.0f, color.r)) * alpha + 0.5f);
+      uint8_t green = uint8_t(std::min(1.0f, std::max(0.0f, color.g)) * alpha + 0.5f);
+      uint8_t blue = uint8_t(std::min(1.0f, std::max(0.0f, color.b)) * alpha + 0.5f);
+      row[x] = (uint32_t(alpha) << 24) | (uint32_t(red) << 16) |
+               (uint32_t(green) << 8) | uint32_t(blue);
+    }
+  }
+
+  surface->Unmap();
+
+  RefPtr<gfxPattern> pattern = new gfxPattern(surface, Matrix());
+  return pattern.forget();
+}
+
 void
 nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
                               nsRenderingContext& aRenderingContext,
@@ -2657,8 +2748,15 @@ nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
   gfxFloat lineLength = NS_hypot(lineEnd.x - lineStart.x,
                                   lineEnd.y - lineStart.y);
 
-  MOZ_ASSERT(aGradient->mStops.Length() >= 2,
-             "The parser should reject gradients with less than two stops");
+  bool isConic = aGradient->mShape == NS_STYLE_GRADIENT_SHAPE_CONIC;
+  // For conic gradients ComputeRadialGradientLine supplied the centre in
+  // lineStart and the centre-to-farthest-corner distance in radiusX, which is
+  // the gradient line; lineLength above is that same distance.
+  bool isRadial =
+    aGradient->mShape != NS_STYLE_GRADIENT_SHAPE_LINEAR && !isConic;
+
+  MOZ_ASSERT(aGradient->mStops.Length() >= 1,
+             "The parser should reject gradients with no stops");
 
   // Build color stop array and compute stop positions
   nsTArray<ColorStop> stops;
@@ -2696,6 +2794,13 @@ nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
     case eStyleUnit_Coord:
       position = lineLength < 1e-6 ? 0.0 :
           stop.mLocation.GetCoordValue() / appUnitsPerDevPixel / lineLength;
+      break;
+    case eStyleUnit_Degree:
+    case eStyleUnit_Grad:
+    case eStyleUnit_Radian:
+    case eStyleUnit_Turn:
+      // Conic stops are angles around the arc; 360deg is one full turn.
+      position = stop.mLocation.GetAngleValueInRadians() / (2.0 * M_PI);
       break;
     case eStyleUnit_Calc:
       nsStyleCoord::Calc *calc;
@@ -2892,7 +2997,7 @@ nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
   double stopOrigin = firstStop;
   double stopEnd = lastStop;
   double stopDelta = lastStop - firstStop;
-  bool zeroRadius = aGradient->mShape != NS_STYLE_GRADIENT_SHAPE_LINEAR &&
+  bool zeroRadius = isRadial &&
                       (radiusX < 1e-6 || radiusY < 1e-6);
   if (stopDelta < 1e-6 || lineLength < 1e-6 || zeroRadius) {
     // Stops are all at the same place. Map all stops to 0.0.
@@ -2920,7 +3025,9 @@ nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
   RefPtr<gfxPattern> gradientPattern;
   gfxPoint gradientStart;
   gfxPoint gradientEnd;
-  if (aGradient->mShape == NS_STYLE_GRADIENT_SHAPE_LINEAR) {
+  if (isConic) {
+    // Built below, once the stop array has been finalised.
+  } else if (aGradient->mShape == NS_STYLE_GRADIENT_SHAPE_LINEAR) {
     // Compute the actual gradient line ends we need to pass to cairo after
     // stops have been normalized.
     gradientStart = lineStart + (lineEnd - lineStart)*stopOrigin;
@@ -2967,15 +3074,17 @@ nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
       matrix.Translate(-lineStart);
     }
   }
-  // Use a pattern transform to take account of source and dest rects
-  matrix.Translate(gfxPoint(aPresContext->CSSPixelsToDevPixels(aSrc.x),
-                            aPresContext->CSSPixelsToDevPixels(aSrc.y)));
-  matrix.Scale(gfxFloat(aPresContext->CSSPixelsToAppUnits(aSrc.width))/aDest.width,
-               gfxFloat(aPresContext->CSSPixelsToAppUnits(aSrc.height))/aDest.height);
-  gradientPattern->SetMatrix(matrix);
+  if (!isConic) {
+    // Use a pattern transform to take account of source and dest rects
+    matrix.Translate(gfxPoint(aPresContext->CSSPixelsToDevPixels(aSrc.x),
+                              aPresContext->CSSPixelsToDevPixels(aSrc.y)));
+    matrix.Scale(gfxFloat(aPresContext->CSSPixelsToAppUnits(aSrc.width))/aDest.width,
+                 gfxFloat(aPresContext->CSSPixelsToAppUnits(aSrc.height))/aDest.height);
+    gradientPattern->SetMatrix(matrix);
 
-  if (gradientPattern->CairoStatus())
-    return;
+    if (gradientPattern->CairoStatus())
+      return;
+  }
 
   if (stopDelta == 0.0) {
     // Non-repeating gradient with all stops in same place -> just add
@@ -3010,11 +3119,26 @@ nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
     rawStops[i].color = stops[i].mColor;
     rawStops[i].offset = stopScale * (stops[i].mPosition - stopOrigin);
   }
-  RefPtr<mozilla::gfx::GradientStops> gs =
-    gfxGradientCache::GetOrCreateGradientStops(ctx->GetDrawTarget(),
-                                               rawStops,
-                                               isRepeat ? gfx::ExtendMode::REPEAT : gfx::ExtendMode::CLAMP);
-  gradientPattern->SetColorStops(gs);
+  RefPtr<mozilla::gfx::GradientStops> gs;
+  if (isConic) {
+    // srcSize is in device pixels of the intrinsic box, aDest in app units;
+    // this maps the former onto the latter so the raster is at destination
+    // resolution rather than stretched up from the intrinsic size.
+    double conicScale = srcSize.width > 0.0
+                          ? double(aDest.width) / (srcSize.width * appUnitsPerDevPixel)
+                          : 0.0;
+    gradientPattern = CreateConicGradientPattern(aGradient, rawStops,
+                                                 lineStart, conicScale,
+                                                 aDest, appUnitsPerDevPixel);
+    if (!gradientPattern) {
+      return;
+    }
+  } else {
+    gs = gfxGradientCache::GetOrCreateGradientStops(ctx->GetDrawTarget(),
+                                                    rawStops,
+                                                    isRepeat ? gfx::ExtendMode::REPEAT : gfx::ExtendMode::CLAMP);
+    gradientPattern->SetColorStops(gs);
+  }
 
   // Paint gradient tiles. This isn't terribly efficient, but doing it this
   // way is simple and sure to get pixel-snapping right. We could speed things

@@ -2101,7 +2101,7 @@ static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
       aResult.mShape = NS_STYLE_GRADIENT_SHAPE_CIRCULAR;
     }
     aResult.mSize = NS_STYLE_GRADIENT_SIZE_EXPLICIT_SIZE;
-  } else if (gradient->mIsRadial) {
+  } else if (gradient->IsRadial()) {
     if (gradient->GetRadialShape().GetUnit() == eCSSUnit_Enumerated) {
       aResult.mShape = gradient->GetRadialShape().GetIntValue();
     } else {
@@ -2116,6 +2116,13 @@ static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
                    "bad unit for radial shape");
       aResult.mSize = NS_STYLE_GRADIENT_SIZE_FARTHEST_CORNER;
     }
+  } else if (gradient->IsConic()) {
+    NS_ASSERTION(gradient->GetRadialShape().GetUnit() == eCSSUnit_None,
+                 "bad unit for conic shape");
+    NS_ASSERTION(gradient->GetRadialSize().GetUnit() == eCSSUnit_None,
+                 "bad unit for conic size");
+    aResult.mShape = NS_STYLE_GRADIENT_SHAPE_CONIC;
+    aResult.mSize = NS_STYLE_GRADIENT_SIZE_FARTHEST_CORNER;
   } else {
     NS_ASSERTION(gradient->GetRadialShape().GetUnit() == eCSSUnit_None,
                  "bad unit for linear shape");
@@ -2145,13 +2152,18 @@ static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
     aResult.mAngle.SetNoneValue();
   }
 
-  // stops
+  // Conic gradient stops are angles around the arc, which only conic
+  // gradients may use.
+  int32_t locationFlags = SETCOORD_LPO | SETCOORD_STORE_CALC;
+  if (aResult.mShape == NS_STYLE_GRADIENT_SHAPE_CONIC) {
+    locationFlags |= SETCOORD_ANGLE;
+  }
   for (uint32_t i = 0; i < gradient->mStops.Length(); i++) {
     nsStyleGradientStop stop;
     const nsCSSValueGradientStop &valueStop = gradient->mStops[i];
 
     if (!SetCoord(valueStop.mLocation, stop.mLocation,
-                  nsStyleCoord(), SETCOORD_LPO | SETCOORD_STORE_CALC,
+                  nsStyleCoord(), locationFlags,
                   aContext, aPresContext, aConditions)) {
       NS_NOTREACHED("unexpected unit for gradient stop location");
     }

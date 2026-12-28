@@ -2397,8 +2397,12 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
   if (aGradient->mRepeating) {
     aString.AppendLiteral("repeating-");
   }
-  bool isRadial = aGradient->mShape != NS_STYLE_GRADIENT_SHAPE_LINEAR;
-  if (isRadial) {
+  bool isConic = aGradient->mShape == NS_STYLE_GRADIENT_SHAPE_CONIC;
+  bool isRadial = !isConic &&
+                  aGradient->mShape != NS_STYLE_GRADIENT_SHAPE_LINEAR;
+  if (isConic) {
+    aString.AppendLiteral("conic-gradient(");
+  } else if (isRadial) {
     aString.AppendLiteral("radial-gradient(");
   } else {
     aString.AppendLiteral("linear-gradient(");
@@ -2433,7 +2437,30 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
       needSep = true;
     }
   }
-  if (aGradient->mBgPosX.GetUnit() != eStyleUnit_None) {
+  if (isConic) {
+    if (aGradient->mAngle.GetUnit() != eStyleUnit_None) {
+      aString.AppendLiteral("from ");
+      nsStyleUtil::AppendAngleValue(aGradient->mAngle, aString);
+      needSep = true;
+    }
+    if (aGradient->mBgPosX.GetUnit() != eStyleUnit_None &&
+        (aGradient->mBgPosX.GetUnit() != eStyleUnit_Percent ||
+         aGradient->mBgPosX.GetPercentValue() != 0.5f ||
+         aGradient->mBgPosY.GetUnit() != eStyleUnit_Percent ||
+         aGradient->mBgPosY.GetPercentValue() != 0.5f)) {
+      if (needSep) {
+        aString.Append(' ');
+      }
+      aString.AppendLiteral("at ");
+      AppendCSSGradientLength(aGradient->mBgPosX, tmpVal, aString);
+      if (aGradient->mBgPosY.GetUnit() != eStyleUnit_None) {
+        aString.Append(' ');
+        AppendCSSGradientLength(aGradient->mBgPosY, tmpVal, aString);
+      }
+      needSep = true;
+    }
+  }
+  if (!isConic && aGradient->mBgPosX.GetUnit() != eStyleUnit_None) {
     MOZ_ASSERT(aGradient->mBgPosY.GetUnit() != eStyleUnit_None);
     if (!isRadial && !aGradient->mLegacySyntax) {
       AppendCSSGradientToBoxPosition(aGradient, aString, needSep);
@@ -2456,7 +2483,7 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
       needSep = true;
     }
   }
-  if (aGradient->mAngle.GetUnit() != eStyleUnit_None) {
+  if (!isConic && aGradient->mAngle.GetUnit() != eStyleUnit_None) {
     MOZ_ASSERT(!isRadial || aGradient->mLegacySyntax);
     if (needSep) {
       aString.Append(' ');
@@ -2507,7 +2534,11 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
       if (!stop.mIsInterpolationHint) {
         aString.Append(' ');
       }
-      AppendCSSGradientLength(stop.mLocation, tmpVal, aString);
+      if (stop.mLocation.IsAngleValue()) {
+        nsStyleUtil::AppendAngleValue(stop.mLocation, aString);
+      } else {
+        AppendCSSGradientLength(stop.mLocation, tmpVal, aString);
+      }
     }
     needSep = true;
   }
