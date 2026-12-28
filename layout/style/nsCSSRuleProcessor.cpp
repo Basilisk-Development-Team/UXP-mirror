@@ -269,7 +269,9 @@ nsCSSRuleProcessor::HasDependentStyleForChange(
   bool aFollowingSiblings,
   bool aIsRemoval,
   nsRestyleHint& aOutHint,
-  uint8_t& aOutDirections)
+  uint8_t& aOutDirections,
+  nsTArray<nsCSSSelector*>* aOutAnchors,
+  bool* aOutAllAnchors)
 {
   bool matched = false;
   if (RuleProcessorGroup* group = GetGroup(aPresContext)) {
@@ -280,7 +282,8 @@ nsCSSRuleProcessor::HasDependentStyleForChange(
                                                 aChangedContent,
                                                 aFollowingSiblings,
                                                 aIsRemoval,
-                                                aOutHint, aOutDirections)) {
+                                                aOutHint, aOutDirections,
+                                                aOutAnchors, aOutAllAnchors)) {
         matched = true;
       }
     }

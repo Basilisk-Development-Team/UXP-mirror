@@ -49,6 +49,7 @@
 #include "RestyleTrackerInlines.h"
 #include "nsSMILAnimationController.h"
 #include "nsCSSRuleUtils.h"
+#include "nsCSSPseudoClasses.h"
 #include "ChildIterator.h"
 #include "Layers.h"
 
@@ -384,13 +385,160 @@ RestyleManager::AttributeChanged(Element* aElement,
   }
 }
 
+static bool
+HasAnchorCompoundCouldMatch(nsCSSSelector* aSel, Element* aElem,
+                            nsCaseTreatment aCaseSensitive)
+{
+  if (aSel->mLowercaseTag) {
+    nsIAtom* name = aElem->NodeInfo()->NameAtom();
+    if (name != aSel->mLowercaseTag && name != aSel->mCasedTag) {
+      return false;
+    }
+  }
+  if (aSel->mIDList) {
+    nsIAtom* id = aElem->HasID() ? aElem->GetID() : nullptr;
+    if (!id) {
+      return false;
+    }
+    for (nsAtomList* idItem = aSel->mIDList; idItem; idItem = idItem->mNext) {
+      if (idItem->mAtom != id) {
+        return false;
+      }
+    }
+  }
+  if (aSel->mClassList) {
+    if (!aElem->MayHaveClass()) {
+      return false;
+    }
+    const nsAttrValue* classes = aElem->GetClasses();
+    if (!classes) {
+      return false;
+    }
+    for (nsAtomList* cls = aSel->mClassList; cls; cls = cls->mNext) {
+      if (!classes->Contains(cls->mAtom, aCaseSensitive)) {
+        return false;
+      }
+    }
+  }
+  for (nsAttrSelector* attr = aSel->mAttrList; attr; attr = attr->mNext) {
+    if (attr->mNameSpace == kNameSpaceID_None ||
+        attr->mNameSpace == kNameSpaceID_Unknown) {
+      if (!aElem->HasAttr(kNameSpaceID_None, attr->mLowercaseAttr) &&
+          !aElem->HasAttr(kNameSpaceID_None, attr->mCasedAttr)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static bool
+HasAnchorCouldMatch(nsCSSSelector* aSel, Element* aElem,
+                    nsCaseTreatment aCaseSensitive)
+{
+  if (!HasAnchorCompoundCouldMatch(aSel, aElem, aCaseSensitive)) {
+    return false;
+  }
+  for (nsPseudoClassList* pc = aSel->mPseudoClassList; pc; pc = pc->mNext) {
+    if (pc->mType == CSSPseudoClassType::has) {
+      if (!pc->u.mSelectorList) {
+        continue;
+      }
+    } else if (nsCSSPseudoClasses::HasSelectorListArg(pc->mType)) {
+      if (!pc->u.mSelectorList) {
+        continue;
+      }
+      bool anyBranchCouldMatch = false;
+      for (nsCSSSelectorList* branch = pc->u.mSelectorList; branch;
+           branch = branch->mNext) {
+        if (!branch->mSelectors ||
+            HasAnchorCouldMatch(branch->mSelectors, aElem, aCaseSensitive)) {
+          anyBranchCouldMatch = true;
+          break;
+        }
+      }
+      if (!anyBranchCouldMatch) {
+        return false;
+      }
+      continue;
+    } else {
+      continue;
+    }
+    bool anyRelativeCouldMatch = false;
+    for (nsCSSSelectorList* rel = pc->u.mSelectorList; rel; rel = rel->mNext) {
+      nsCSSSelector* first = rel->mSelectors;
+      if (!first || !first->mNext) {
+        anyRelativeCouldMatch = true;
+        break;
+      }
+      while (first->mNext && first->mNext->mNext) {
+        first = first->mNext;
+      }
+      char16_t op = first->mNext->mOperator;
+      if (op == '>') {
+        for (Element* child = aElem->GetFirstElementChild(); child;
+             child = child->GetNextElementSibling()) {
+          if (HasAnchorCompoundCouldMatch(first, child, aCaseSensitive)) {
+            anyRelativeCouldMatch = true;
+            break;
+          }
+        }
+      } else if (op == '+') {
+        Element* next = aElem->GetNextElementSibling();
+        if (next && HasAnchorCompoundCouldMatch(first, next, aCaseSensitive)) {
+          anyRelativeCouldMatch = true;
+        }
+      } else if (op == '~') {
+        for (Element* sib = aElem->GetNextElementSibling(); sib;
+             sib = sib->GetNextElementSibling()) {
+          if (HasAnchorCompoundCouldMatch(first, sib, aCaseSensitive)) {
+            anyRelativeCouldMatch = true;
+            break;
+          }
+        }
+      } else {
+        anyRelativeCouldMatch = true;
+      }
+      if (anyRelativeCouldMatch) {
+        break;
+      }
+    }
+    if (!anyRelativeCouldMatch) {
+      return false;
+    }
+  }
+  return true;
+}
+
 inline void
-RestyleManager::RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint)
+RestyleManager::RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint,
+                                     const nsTArray<nsCSSSelector*>& aAnchors,
+                                     bool aAllAnchors,
+                                     nsCaseTreatment aCaseSensitive)
 {
   if (!aAnchor || !aAnchor->IsAffectedByHas()) {
     return;
   }
+  if (!aAllAnchors && !aAnchors.IsEmpty()) {
+    nsCSSSelector* matchedSel = nullptr;
+    for (nsCSSSelector* sel : aAnchors) {
+      if (HasAnchorCouldMatch(sel, aAnchor, aCaseSensitive)) {
+        matchedSel = sel;
+        break;
+      }
+    }
+    if (!matchedSel) {
+      return;
+    }
+  }
   nsRestyleHint effectiveHint = aHint;
+  if ((effectiveHint & (eRestyle_Subtree | eRestyle_LaterSiblings)) &&
+      !aAnchor->IsAffectedByNonSubjectHas()) {
+    effectiveHint = nsRestyleHint(effectiveHint & ~(eRestyle_Subtree | eRestyle_LaterSiblings));
+    if (!effectiveHint) {
+      return;
+    }
+  }
   if ((effectiveHint & eRestyle_LaterSiblings) &&
       !aAnchor->GetNextElementSibling()) {
     effectiveHint = nsRestyleHint(effectiveHint & ~eRestyle_LaterSiblings);
@@ -424,43 +572,52 @@ RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
   uint8_t directions = 0;
   nsIContent* filterContent = aRemovedChild ? aRemovedChild : aChangedContent;
   bool filterIsRemoval = aRemovedChild ? false : aIsRemoval;
+  AutoTArray<nsCSSSelector*, 8> anchors;
+  bool allAnchors = false;
   if (!StyleSet()->HasDependentStyleForHasChange(
         aNode, aStateMask, aAttribute, aNewClasses, aIsTextChange,
         filterContent, aFollowingSiblings, filterIsRemoval,
-        hint, directions)) {
+        hint, directions, &anchors, &allAnchors)) {
     return;
   }
 
-  if (directions & nsIStyleRuleProcessor::eHasDirParent) {
-    if (aNode->IsElement()) {
-      RestyleIfHasAffected(aNode->AsElement(), hint);
-    }
-    RestyleIfHasAffected(aNode->GetParentElement(), hint);
-  }
+  nsIDocument* doc = aNode->OwnerDoc();
+  nsCaseTreatment caseSensitive =
+    (doc && doc->GetCompatibilityMode() == eCompatibility_NavQuirks)
+    ? eIgnoreCase : eCaseMatters;
+
   if (directions & nsIStyleRuleProcessor::eHasDirAncestor) {
     if (aNode->IsElement()) {
-      RestyleIfHasAffected(aNode->AsElement(), hint);
+      RestyleIfHasAffected(aNode->AsElement(), hint, anchors, allAnchors,
+                           caseSensitive);
     }
     for (Element* anc = aNode->GetParentElement(); anc;
          anc = anc->GetParentElement()) {
-      RestyleIfHasAffected(anc, hint);
+      RestyleIfHasAffected(anc, hint, anchors, allAnchors, caseSensitive);
     }
-  }
-  if (directions & nsIStyleRuleProcessor::eHasDirPrevElementSibling) {
-    RestyleIfHasAffected(aNode->GetPreviousElementSibling(), hint);
+  } else if (directions & nsIStyleRuleProcessor::eHasDirParent) {
+    if (aNode->IsElement()) {
+      RestyleIfHasAffected(aNode->AsElement(), hint, anchors, allAnchors,
+                           caseSensitive);
+    }
+    RestyleIfHasAffected(aNode->GetParentElement(), hint, anchors, allAnchors,
+                         caseSensitive);
   }
   if (directions & nsIStyleRuleProcessor::eHasDirPrevSiblings) {
     for (Element* sib = aNode->GetPreviousElementSibling(); sib;
          sib = sib->GetPreviousElementSibling()) {
-      RestyleIfHasAffected(sib, hint);
+      RestyleIfHasAffected(sib, hint, anchors, allAnchors, caseSensitive);
     }
     for (Element* anc = aNode->GetParentElement(); anc;
          anc = anc->GetParentElement()) {
       for (Element* sib = anc->GetPreviousElementSibling(); sib;
            sib = sib->GetPreviousElementSibling()) {
-        RestyleIfHasAffected(sib, hint);
+        RestyleIfHasAffected(sib, hint, anchors, allAnchors, caseSensitive);
       }
     }
+  } else if (directions & nsIStyleRuleProcessor::eHasDirPrevElementSibling) {
+    RestyleIfHasAffected(aNode->GetPreviousElementSibling(), hint, anchors,
+                         allAnchors, caseSensitive);
   }
   if (!aAttribute && aStateMask.IsEmpty() &&
       (directions & (nsIStyleRuleProcessor::eHasDirPrevElementSibling |
@@ -482,10 +639,10 @@ RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
     }
     if (directions & nsIStyleRuleProcessor::eHasDirPrevSiblings) {
       for (Element* sib = prev; sib; sib = sib->GetPreviousElementSibling()) {
-        RestyleIfHasAffected(sib, hint);
+        RestyleIfHasAffected(sib, hint, anchors, allAnchors, caseSensitive);
       }
     } else {
-      RestyleIfHasAffected(prev, hint);
+      RestyleIfHasAffected(prev, hint, anchors, allAnchors, caseSensitive);
     }
   }
 }

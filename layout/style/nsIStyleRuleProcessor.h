@@ -139,7 +139,9 @@ public:
       bool aFollowingSiblings,
       bool aIsRemoval,
       nsRestyleHint& aOutHint,
-      uint8_t& aOutDirections)
+      uint8_t& aOutDirections,
+      nsTArray<nsCSSSelector*>* aOutAnchors = nullptr,
+      bool* aOutAllAnchors = nullptr)
   {
     return false;
   }

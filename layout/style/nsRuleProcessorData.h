@@ -762,7 +762,9 @@ enum class SelectorMatchesFlags : uint8_t
 
   // The selector should be blocked from matching because it is called
   // from outside the shadow tree.
-  IS_OUTSIDE_SHADOW_TREE = 1 << 3
+  IS_OUTSIDE_SHADOW_TREE = 1 << 3,
+  // Set when matching a compound selector that is not the subject of the rule.
+  IS_NON_SUBJECT = 1 << 4
 };
 MOZ_MAKE_ENUM_CLASS_BITWISE_OPERATORS(SelectorMatchesFlags)
 

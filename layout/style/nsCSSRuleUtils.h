@@ -81,7 +81,8 @@ struct nsCSSRuleUtils
   static bool RelativeSelectorListMatches(
     Element* aAnchor,
     nsCSSSelectorList* aList,
-    TreeMatchContext& aTreeMatchContext);
+    TreeMatchContext& aTreeMatchContext,
+    bool aIsNonSubject = false);
 
 #ifdef DEBUG
   static bool HasPseudoClassSelectorArgsWithCombinators(

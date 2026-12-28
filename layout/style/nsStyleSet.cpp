@@ -2536,7 +2536,9 @@ nsStyleSet::HasDependentStyleForHasChange(nsINode* aNode,
                                           bool aFollowingSiblings,
                                           bool aIsRemoval,
                                           nsRestyleHint& aOutHint,
-                                          uint8_t& aOutDirections)
+                                          uint8_t& aOutDirections,
+                                          nsTArray<nsCSSSelector*>* aOutAnchors,
+                                          bool* aOutAllAnchors)
 {
   nsPresContext* presContext = PresContext();
   bool matched = false;
@@ -2548,7 +2550,8 @@ nsStyleSet::HasDependentStyleForHasChange(nsINode* aNode,
                                               aAttribute, aNewClasses,
                                               aIsTextChange, aChangedContent,
                                               aFollowingSiblings, aIsRemoval,
-                                              aOutHint, aOutDirections)) {
+                                              aOutHint, aOutDirections,
+                                              aOutAnchors, aOutAllAnchors)) {
       matched = true;
     }
   }
@@ -2563,7 +2566,8 @@ nsStyleSet::HasDependentStyleForHasChange(nsINode* aNode,
                                              aAttribute, aNewClasses,
                                              aIsTextChange, aChangedContent,
                                              aFollowingSiblings, aIsRemoval,
-                                             aOutHint, aOutDirections)) {
+                                             aOutHint, aOutDirections,
+                                             aOutAnchors, aOutAllAnchors)) {
           matched = true;
         }
       }

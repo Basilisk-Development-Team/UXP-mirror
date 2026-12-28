@@ -1601,6 +1601,9 @@ private:
     NodeMayHaveChildrenWithLayoutBoxesDisabled,
     // Set if this element has been matched as an anchor of a :has() selector.
     NodeAffectedByHas,
+    // Set if this element has been matched as a non-subject anchor of a :has()
+    // selector (i.e., the rule continues to descendants or later siblings).
+    NodeAffectedByNonSubjectHas,
     // Guard value
     BooleanFlagCount
   };
@@ -1608,25 +1611,25 @@ private:
   void SetBoolFlag(BooleanFlag name, bool value) {
     static_assert(BooleanFlagCount <= 8*sizeof(mBoolFlags),
                   "Too many boolean flags");
-    mBoolFlags = (mBoolFlags & ~(1 << name)) | (value << name);
+    mBoolFlags = (mBoolFlags & ~(uint64_t(1) << name)) | (uint64_t(value) << name);
   }
 
   void SetBoolFlag(BooleanFlag name) {
     static_assert(BooleanFlagCount <= 8*sizeof(mBoolFlags),
                   "Too many boolean flags");
-    mBoolFlags |= (1 << name);
+    mBoolFlags |= (uint64_t(1) << name);
   }
 
   void ClearBoolFlag(BooleanFlag name) {
     static_assert(BooleanFlagCount <= 8*sizeof(mBoolFlags),
                   "Too many boolean flags");
-    mBoolFlags &= ~(1 << name);
+    mBoolFlags &= ~(uint64_t(1) << name);
   }
 
   bool GetBoolFlag(BooleanFlag name) const {
     static_assert(BooleanFlagCount <= 8*sizeof(mBoolFlags),
                   "Too many boolean flags");
-    return mBoolFlags & (1 << name);
+    return mBoolFlags & (uint64_t(1) << name);
   }
 
 public:
@@ -1676,6 +1679,10 @@ public:
   void SetMayHaveAnimations() { SetBoolFlag(ElementHasAnimations); }
   bool IsAffectedByHas() const { return GetBoolFlag(NodeAffectedByHas); }
   void SetAffectedByHas() { SetBoolFlag(NodeAffectedByHas); }
+  bool IsAffectedByNonSubjectHas() const
+    { return GetBoolFlag(NodeAffectedByNonSubjectHas); }
+  void SetAffectedByNonSubjectHas()
+    { SetBoolFlag(NodeAffectedByNonSubjectHas); }
   void SetHasValidDir() { SetBoolFlag(NodeHasValidDirAttribute); }
   void ClearHasValidDir() { ClearBoolFlag(NodeHasValidDirAttribute); }
   bool HasValidDir() const { return GetBoolFlag(NodeHasValidDirAttribute); }
@@ -2093,7 +2100,7 @@ protected:
 
 private:
   // Boolean flags.
-  uint32_t mBoolFlags;
+  uint64_t mBoolFlags;
 
 protected:
   // These references are non-owning and safe, as they are managed by

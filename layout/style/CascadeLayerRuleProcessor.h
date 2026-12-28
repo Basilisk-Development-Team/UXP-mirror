@@ -91,7 +91,9 @@ public:
     bool aFollowingSiblings,
     bool aIsRemoval,
     nsRestyleHint& aOutHint,
-    uint8_t& aOutDirections) override;
+    uint8_t& aOutDirections,
+    nsTArray<nsCSSSelector*>* aOutAnchors = nullptr,
+    bool* aOutAllAnchors = nullptr) override;
 
   virtual bool MediumFeaturesChanged(nsPresContext* aPresContext) override;
 

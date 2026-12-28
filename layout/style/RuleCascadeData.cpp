@@ -2646,7 +2646,9 @@ AccumulateHasEntries(
   EventStates aStateMask,
   nsRestyleHint& aOutHint,
   uint8_t& aOutDirections,
-  bool& aMatched)
+  bool& aMatched,
+  nsTArray<nsCSSSelector*>* aOutAnchors,
+  bool* aOutAllAnchors)
 {
   if (!aEntries) {
     return;
@@ -2667,6 +2669,13 @@ AccumulateHasEntries(
       }
     }
     aMatched = true;
+    if (aOutAllAnchors && !*aOutAllAnchors) {
+      if (!entry.mAnchorSelector) {
+        *aOutAllAnchors = true;
+      } else if (aOutAnchors) {
+        aOutAnchors->AppendElement(entry.mAnchorSelector);
+      }
+    }
     aOutHint = nsRestyleHint(aOutHint | entry.mRestyleHint);
     switch (entry.mDirection) {
       case RuleCascadeData::HasInvalidationDirection::Parent:
@@ -2695,7 +2704,9 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
                                             bool aFollowingSiblings,
                                             bool aIsRemoval,
                                             nsRestyleHint& aOutHint,
-                                            uint8_t& aOutDirections) const
+                                            uint8_t& aOutDirections,
+                                            nsTArray<nsCSSSelector*>* aOutAnchors,
+                                            bool* aOutAllAnchors) const
 {
   if (!mHasSelectors) {
     return false;
@@ -2706,7 +2717,7 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
   if (aAttribute) {
     AccumulateHasEntries(mHasByAttr.Get(aAttribute), elem, caseSensitive,
                          aIsTextChange, EventStates(), aOutHint,
-                         aOutDirections, matched);
+                         aOutDirections, matched, aOutAnchors, aOutAllAnchors);
     if (elem) {
       if (aAttribute == nsGkAtoms::_class) {
         if (elem->MayHaveClass()) {
@@ -2716,7 +2727,7 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
               AccumulateHasEntries(mHasByClass.Get(classes->AtomAt(i)),
                                    elem, caseSensitive, aIsTextChange,
                                    EventStates(), aOutHint, aOutDirections,
-                                   matched);
+                                   matched, aOutAnchors, aOutAllAnchors);
             }
           }
         }
@@ -2725,24 +2736,27 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
             AccumulateHasEntries(mHasByClass.Get(aNewClasses->AtomAt(i)),
                                  elem, caseSensitive, aIsTextChange,
                                  EventStates(), aOutHint, aOutDirections,
-                                 matched);
+                                 matched, aOutAnchors, aOutAllAnchors);
           }
         }
       } else if (aAttribute == nsGkAtoms::id && elem->HasID()) {
         if (nsIAtom* id = elem->GetID()) {
           AccumulateHasEntries(mHasByID.Get(id), elem, caseSensitive,
                                aIsTextChange, EventStates(), aOutHint,
-                               aOutDirections, matched);
+                               aOutDirections, matched, aOutAnchors,
+                               aOutAllAnchors);
         }
       }
       AccumulateHasEntries(mHasByTag.Get(elem->NodeInfo()->NameAtom()),
                            elem, caseSensitive, aIsTextChange, EventStates(),
-                           aOutHint, aOutDirections, matched);
+                           aOutHint, aOutDirections, matched, aOutAnchors,
+                           aOutAllAnchors);
     }
   }
   if (!aStateMask.IsEmpty()) {
     AccumulateHasEntries(&mHasByState, elem, caseSensitive, aIsTextChange,
-                         aStateMask, aOutHint, aOutDirections, matched);
+                         aStateMask, aOutHint, aOutDirections, matched,
+                         aOutAnchors, aOutAllAnchors);
   }
   if (!aAttribute && aStateMask.IsEmpty()) {
     if (aIsTextChange && !mHasEmptySelectors) {
@@ -2750,78 +2764,67 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
     }
     if (aChangedContent && !aIsRemoval && !mHasEmptySelectors &&
         !mHasStructuralSelectors && mHasUniversal.IsEmpty()) {
-      static const uint32_t kMaxNodes = 64;
-      uint32_t visited = 0;
       AutoTArray<nsIContent*, 32> stack;
       if (aFollowingSiblings) {
         for (nsIContent* sib = aChangedContent; sib;
              sib = sib->GetNextSibling()) {
           if (sib->IsElement()) {
             stack.AppendElement(sib);
-            if (++visited > kMaxNodes) {
-              break;
-            }
           }
         }
       } else if (aChangedContent->IsElement()) {
         stack.AppendElement(aChangedContent);
-        visited = 1;
       }
-      if (visited <= kMaxNodes) {
-        while (!stack.IsEmpty()) {
-          nsIContent* cur = stack.LastElement();
-          stack.RemoveElementAt(stack.Length() - 1);
-          Element* curElem = cur->AsElement();
-          AccumulateHasEntries(mHasByTag.Get(curElem->NodeInfo()->NameAtom()),
-                               curElem, caseSensitive, false, EventStates(),
-                               aOutHint, aOutDirections, matched);
-          if (curElem->HasID()) {
-            if (nsIAtom* id = curElem->GetID()) {
-              AccumulateHasEntries(mHasByID.Get(id), curElem, caseSensitive,
-                                   false, EventStates(), aOutHint,
-                                   aOutDirections, matched);
-            }
+      while (!stack.IsEmpty()) {
+        nsIContent* cur = stack.LastElement();
+        stack.RemoveElementAt(stack.Length() - 1);
+        Element* curElem = cur->AsElement();
+        AccumulateHasEntries(mHasByTag.Get(curElem->NodeInfo()->NameAtom()),
+                             curElem, caseSensitive, false, EventStates(),
+                             aOutHint, aOutDirections, matched, aOutAnchors,
+                             aOutAllAnchors);
+        if (curElem->HasID()) {
+          if (nsIAtom* id = curElem->GetID()) {
+            AccumulateHasEntries(mHasByID.Get(id), curElem, caseSensitive,
+                                 false, EventStates(), aOutHint,
+                                 aOutDirections, matched, aOutAnchors,
+                                 aOutAllAnchors);
           }
-          if (curElem->MayHaveClass()) {
-            if (const nsAttrValue* classes = curElem->GetClasses()) {
-              for (uint32_t i = 0; i < classes->GetAtomCount(); ++i) {
-                AccumulateHasEntries(mHasByClass.Get(classes->AtomAt(i)),
-                                     curElem, caseSensitive, false,
-                                     EventStates(), aOutHint, aOutDirections,
-                                     matched);
-              }
-            }
-          }
-          uint32_t attrCount = curElem->GetAttrCount();
-          for (uint32_t i = 0; i < attrCount; ++i) {
-            const nsAttrName* attrName = curElem->GetAttrNameAt(i);
-            if (attrName) {
-              AccumulateHasEntries(mHasByAttr.Get(attrName->LocalName()),
+        }
+        if (curElem->MayHaveClass()) {
+          if (const nsAttrValue* classes = curElem->GetClasses()) {
+            for (uint32_t i = 0; i < classes->GetAtomCount(); ++i) {
+              AccumulateHasEntries(mHasByClass.Get(classes->AtomAt(i)),
                                    curElem, caseSensitive, false,
                                    EventStates(), aOutHint, aOutDirections,
-                                   matched);
+                                   matched, aOutAnchors, aOutAllAnchors);
             }
-          }
-          for (nsIContent* child = curElem->GetFirstChild(); child;
-               child = child->GetNextSibling()) {
-            if (child->IsElement()) {
-              stack.AppendElement(child);
-              if (++visited > kMaxNodes) {
-                break;
-              }
-            }
-          }
-          if (visited > kMaxNodes) {
-            break;
           }
         }
-        if (visited <= kMaxNodes) {
-          return matched;
+        uint32_t attrCount = curElem->GetAttrCount();
+        for (uint32_t i = 0; i < attrCount; ++i) {
+          const nsAttrName* attrName = curElem->GetAttrNameAt(i);
+          if (attrName) {
+            AccumulateHasEntries(mHasByAttr.Get(attrName->LocalName()),
+                                 curElem, caseSensitive, false,
+                                 EventStates(), aOutHint, aOutDirections,
+                                 matched, aOutAnchors, aOutAllAnchors);
+          }
+        }
+        for (nsIContent* child = curElem->GetFirstChild(); child;
+             child = child->GetNextSibling()) {
+          if (child->IsElement()) {
+            stack.AppendElement(child);
+          }
         }
       }
+      return matched;
     }
     // Structural DOM or text change: match all keyed entries conservatively
     // since inserted/removed subtrees can contain any class, id, tag, or attr.
+    if (aOutAllAnchors) {
+      *aOutAllAnchors = true;
+    }
     aOutHint = nsRestyleHint(aOutHint | eRestyle_Subtree);
     aOutDirections |= nsIStyleRuleProcessor::eHasDirParent |
                       nsIStyleRuleProcessor::eHasDirAncestor;
@@ -2833,7 +2836,8 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
     return true;
   }
   AccumulateHasEntries(&mHasUniversal, elem, caseSensitive, aIsTextChange,
-                       aStateMask, aOutHint, aOutDirections, matched);
+                       aStateMask, aOutHint, aOutDirections, matched,
+                       aOutAnchors, aOutAllAnchors);
   return matched;
 }
 

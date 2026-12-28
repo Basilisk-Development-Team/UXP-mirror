@@ -904,9 +904,12 @@ nsCSSRuleUtils::SelectorMatches(Element* aElement,
         } break;
 
         case CSSPseudoClassType::has: {
+          bool isNonSubject =
+            bool(aSelectorFlags & SelectorMatchesFlags::IS_NON_SUBJECT);
           if (!RelativeSelectorListMatches(aElement,
                                            pseudoClass->u.mSelectorList,
-                                           aTreeMatchContext)) {
+                                           aTreeMatchContext,
+                                           isNonSubject)) {
             return false;
           }
         } break;
@@ -1578,7 +1581,7 @@ nsCSSRuleUtils::SelectorMatchesTree(Element* aPrevElement,
                         selector,
                         nodeContext,
                         aTreeMatchContext,
-                        SelectorMatchesFlags::NONE)) {
+                        SelectorMatchesFlags::IS_NON_SUBJECT)) {
       // to avoid greedy matching, we need to recur if this is a
       // descendant or general sibling combinator and the next
       // combinator is different, but we can make an exception for
@@ -1945,13 +1948,17 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
 nsCSSRuleUtils::RelativeSelectorListMatches(
   Element* aAnchor,
   nsCSSSelectorList* aList,
-  TreeMatchContext& aTreeMatchContext)
+  TreeMatchContext& aTreeMatchContext,
+  bool aIsNonSubject)
 {
   MOZ_ASSERT(aAnchor);
   MOZ_ASSERT(aList);
 
   if (aTreeMatchContext.mForStyling) {
     aAnchor->SetAffectedByHas();
+    if (aIsNonSubject) {
+      aAnchor->SetAffectedByNonSubjectHas();
+    }
   }
 
   // Register dependencies above even on a hit: the same anchor can be
