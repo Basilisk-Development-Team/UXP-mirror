@@ -2362,6 +2362,20 @@ RuleCascadeData::AddSelector(
             SelectorPair(aSelectorInTopLevel, aRightmostSelector));
           break;
         }
+        case CSSPseudoClassType::part: {
+          // A ::part() rule depends on the part attribute of the element it
+          // matches, so a change to that attribute has to enumerate it.  The
+          // selector is bucketed as universal, which the attribute table does
+          // not cover.
+          nsTArray<SelectorPair>* array =
+            AttributeListFor(nsGkAtoms::part);
+          if (!array) {
+            return false;
+          }
+          array->AppendElement(
+            SelectorPair(aSelectorInTopLevel, aRightmostSelector));
+          break;
+        }
         default: {
           break;
         }

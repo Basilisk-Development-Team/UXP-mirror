@@ -1295,6 +1295,27 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
     cutOffInheritance = cutOffInheritance || xblCutOff;
   }
 
+  // The encapsulation boundary cuts the Doc origin off for elements inside a
+  // shadow tree, but ::part() is specified to pierce it: the rule is authored
+  // on the host's side and has to reach the part inside the tree.  Walk the Doc
+  // origin a second time, restricted to selectors that can pierce, before the
+  // cut-off walk below.  ElementMatchesPart requires the part attribute, so an
+  // element without one skips the extra walk.
+  if (cutOffInheritance && aElement &&
+      aElement->HasAttr(kNameSpaceID_None, nsGkAtoms::part) &&
+      mRuleProcessors[SheetType::Doc]) {
+    TreeMatchContext& treeMatchContext =
+      static_cast<ElementDependentRuleProcessorData*>(aData)->mTreeMatchContext;
+    treeMatchContext.mOnlyMatchHostPseudo = true;
+    docState.FileRules(mRuleProcessors[SheetType::Doc],
+                       aCollectorFunc,
+                       aData,
+                       aRuleWalker,
+                       SheetType::Doc,
+                       false);
+    treeMatchContext.mOnlyMatchHostPseudo = false;
+  }
+
   docState.FileRules(mRuleProcessors[SheetType::Doc],
                      aCollectorFunc,
                      aData,
@@ -1417,6 +1438,15 @@ nsStyleSet::WalkRuleProcessors(nsIStyleRuleProcessor::EnumFunc aFunc,
       for (uint32_t i = 0; i < mScopedDocSheetRuleProcessors.Length(); i++)
         (*aFunc)(mScopedDocSheetRuleProcessors[i], aData);
     }
+  } else if (!skipUserStyles && mRuleProcessors[SheetType::Doc] &&
+             aData->mElement->HasAttr(kNameSpaceID_None, nsGkAtoms::part)) {
+    // The Doc origin is cut off at the encapsulation boundary, but ::part()
+    // pierces it, so a part element still has to be invalidated by Doc part
+    // rules.  Walk the Doc origin for it, restricted to selectors that can
+    // pierce, exactly as FileRules does for style resolution.
+    aData->mTreeMatchContext.mOnlyMatchHostPseudo = true;
+    (*aFunc)(mRuleProcessors[SheetType::Doc], aData);
+    aData->mTreeMatchContext.mOnlyMatchHostPseudo = false;
   }
   if (mRuleProcessors[SheetType::StyleAttr])
     (*aFunc)(mRuleProcessors[SheetType::StyleAttr], aData);

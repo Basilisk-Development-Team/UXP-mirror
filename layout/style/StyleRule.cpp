@@ -924,8 +924,13 @@ nsCSSSelector::AppendToStringWithoutCombinatorsOrNegations
         aString.Append(char16_t('('));
       }
       if (nsCSSPseudoClasses::HasStringArg(list->mType)) {
-        nsStyleUtil::AppendEscapedCSSIdent(
-          nsDependentString(list->u.mString), aString);
+        if (list->mType == CSSPseudoClassType::part) {
+          // The argument is a space-separated ident list, not one ident.
+          aString.Append(nsDependentString(list->u.mString));
+        } else {
+          nsStyleUtil::AppendEscapedCSSIdent(
+            nsDependentString(list->u.mString), aString);
+        }
       } else if (nsCSSPseudoClasses::HasNthPairArg(list->mType)) {
         int32_t a = list->u.mNumbers[0],
                 b = list->u.mNumbers[1];

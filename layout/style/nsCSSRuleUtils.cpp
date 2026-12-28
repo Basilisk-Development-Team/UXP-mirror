@@ -14,6 +14,7 @@
 #include "mozilla/HashFunctions.h"
 #include "nsRuleWalker.h"
 #include "nsStyleUtil.h"
+#include "nsContentUtils.h"
 #include "StyleRule.h"
 
 using namespace mozilla;
@@ -201,9 +202,28 @@ ElementMatchesPart(Element* aElement, const nsPseudoClassList* aPseudoClass)
     return false;
   }
 
+  // The argument is a space-separated list of idents and the element has to
+  // carry every one of them.
   const nsDefaultStringComparator comparator;
-  return nsStyleUtil::ValueIncludes(
-    partValue, nsDependentString(aPseudoClass->u.mString), comparator);
+  nsDependentString idents(aPseudoClass->u.mString);
+  const char16_t* p = idents.BeginReading();
+  const char16_t* const end = idents.EndReading();
+  while (p < end) {
+    while (p < end && nsContentUtils::IsHTMLWhitespace(*p)) {
+      ++p;
+    }
+    const char16_t* tokenStart = p;
+    while (p < end && !nsContentUtils::IsHTMLWhitespace(*p)) {
+      ++p;
+    }
+    if (tokenStart < p &&
+        !nsStyleUtil::ValueIncludes(partValue,
+                                    nsDependentSubstring(tokenStart, p),
+                                    comparator)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /* static */ void
