@@ -259,14 +259,22 @@ FromImageData(WebGLContext* webgl, const char* funcName, TexImageTarget target,
     MOZ_ASSERT(inited);
 
     scopedArr->ComputeLengthAndData();
-    const DebugOnly<size_t> dataSize = scopedArr->Length();
+    const size_t dataSize = scopedArr->Length();
     const void* const data = scopedArr->Data();
 
     const gfx::IntSize size(imageData.Width(), imageData.Height());
     const size_t stride = size.width * 4;
     const gfx::SurfaceFormat surfFormat = gfx::SurfaceFormat::R8G8B8A8;
 
-    MOZ_ASSERT(dataSize == stride * size.height);
+    // Scripts can detach or resize the buffer of the data after the ImageData
+    // was made. WebGL 1.0, "Texture objects": "If this function is called with an
+    // ImageData whose data attribute has been neutered, an INVALID_VALUE error is
+    // generated."
+    if (dataSize != stride * size.height) {
+        webgl->ErrorInvalidValue("%s: The data of the ImageData was detached or resized.",
+                                 funcName);
+        return nullptr;
+    }
 
     uint8_t* wrappableData = (uint8_t*)data;
 
