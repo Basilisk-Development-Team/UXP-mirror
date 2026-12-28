@@ -390,12 +390,18 @@ RestyleManager::RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint)
   if (!aAnchor || !aAnchor->IsAffectedByHas()) {
     return;
   }
-  if ((aHint & eRestyle_Subtree) &&
-      !(aHint & eRestyle_LaterSiblings) &&
-      aAnchor->HasFlag(ELEMENT_IS_POTENTIAL_RESTYLE_ROOT)) {
-    return;
+  nsRestyleHint effectiveHint = aHint;
+  if ((effectiveHint & eRestyle_LaterSiblings) &&
+      !aAnchor->GetNextElementSibling()) {
+    effectiveHint = nsRestyleHint(effectiveHint & ~eRestyle_LaterSiblings);
   }
-  PostRestyleEvent(aAnchor, aHint, nsChangeHint(0));
+  if (aAnchor->HasFlag(ELEMENT_IS_POTENTIAL_RESTYLE_ROOT)) {
+    nsRestyleHint existing = mPendingRestyles.GetRestyleHint(aAnchor);
+    if ((existing & effectiveHint) == effectiveHint) {
+      return;
+    }
+  }
+  PostRestyleEvent(aAnchor, effectiveHint, nsChangeHint(0));
 }
 
 void
@@ -409,6 +415,9 @@ RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
                                               bool aFollowingSiblings)
 {
   MOZ_ASSERT(!aAttribute || aNode->IsElement());
+  if (aNode->IsInNativeAnonymousSubtree()) {
+    return;
+  }
   nsRestyleHint hint = nsRestyleHint(0);
   uint8_t directions = 0;
   if (!StyleSet()->HasDependentStyleForHasChange(

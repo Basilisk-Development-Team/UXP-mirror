@@ -296,6 +296,7 @@ struct RuleCascadeData
   struct HasInvalidationEntry {
     EventStates mStates;
     nsCSSSelector* mAnchorSelector;
+    nsCSSSelector* mStateSelector;
     HasInvalidationDirection mDirection;
     nsRestyleHint mRestyleHint;
     bool mIsLocal;
@@ -305,6 +306,7 @@ struct RuleCascadeData
 
   bool mHasSelectors;
   bool mHasSiblingSelectors;
+  bool mHasEmptySelectors;
   nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
     mHasByClass;
   nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
