@@ -133,6 +133,9 @@ void
 ShadowStyleManager::WalkAllRules(nsIStyleRuleProcessor::EnumFunc aFunc,
                                  ElementDependentRuleProcessorData* aData)
 {
+  if (mShadowRoots.IsEmpty()) {
+    return;
+  }
   for (auto iter = mShadowRoots.Iter(); !iter.Done(); iter.Next()) {
     ShadowRoot* shadowRoot = iter.Get()->GetKey();
     if (nsCSSRuleProcessor* ruleProc = shadowRoot->EnsureRuleProcessor()) {
@@ -145,6 +148,9 @@ void
 ShadowStyleManager::WalkAllHostRules(nsIStyleRuleProcessor::EnumFunc aFunc,
                                      ElementDependentRuleProcessorData* aData)
 {
+  if (mShadowRoots.IsEmpty()) {
+    return;
+  }
   bool oldOnlyMatchHostPseudo = aData->mTreeMatchContext.mOnlyMatchHostPseudo;
   nsIContent* oldScopedRoot = aData->mTreeMatchContext.mScopedRoot;
   aData->mTreeMatchContext.mOnlyMatchHostPseudo = true;
