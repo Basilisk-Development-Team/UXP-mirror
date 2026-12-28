@@ -708,17 +708,15 @@ SetIdentityMatrix(nsCSSValue::Array* aMatrix)
   }
 }
 
-Matrix4x4
-ReadTransforms(const nsCSSValueList* aList,
-               nsStyleContext* aContext,
-               nsPresContext* aPresContext,
-               RuleNodeCacheConditions& aConditions,
-               TransformReferenceBox& aRefBox,
-               float aAppUnitsPerMatrixUnit,
-               bool* aContains3dTransform)
+static void
+ReadTransformList(Matrix4x4& aResult,
+                  const nsCSSValueList* aList,
+                  nsStyleContext* aContext,
+                  nsPresContext* aPresContext,
+                  RuleNodeCacheConditions& aConditions,
+                  TransformReferenceBox& aRefBox,
+                  bool* aContains3dTransform)
 {
-  Matrix4x4 result;
-
   for (const nsCSSValueList* curr = aList; curr != nullptr; curr = curr->mNext) {
     const nsCSSValue &currElem = curr->mValue;
     if (currElem.GetUnit() != eCSSUnit_Function) {
@@ -732,9 +730,44 @@ ReadTransforms(const nsCSSValueList* aList,
                  "Incoming function is too short!");
 
     /* Read in a single transform matrix. */
-    MatrixForTransformFunction(result, currElem.GetArrayValue(), aContext,
+    MatrixForTransformFunction(aResult, currElem.GetArrayValue(), aContext,
                                aPresContext, aConditions, aRefBox,
                                aContains3dTransform);
+  }
+}
+
+Matrix4x4
+ReadTransforms(const nsCSSValueList* aTranslateList,
+               const nsCSSValueList* aRotateList,
+               const nsCSSValueList* aScaleList,
+               const nsCSSValueList* aTransformList,
+               nsStyleContext* aContext,
+               nsPresContext* aPresContext,
+               RuleNodeCacheConditions& aConditions,
+               TransformReferenceBox& aRefBox,
+               float aAppUnitsPerMatrixUnit,
+               bool* aContains3dTransform)
+{
+  Matrix4x4 result;
+
+  /* The individual transform properties compose as if they were prepended to
+   * the transform list, so they are read first.  Each step pre-multiplies,
+   * giving a result of transform * scale * rotate * translate. */
+  if (aTranslateList) {
+    ReadTransformList(result, aTranslateList, aContext, aPresContext,
+                      aConditions, aRefBox, aContains3dTransform);
+  }
+  if (aRotateList) {
+    ReadTransformList(result, aRotateList, aContext, aPresContext,
+                      aConditions, aRefBox, aContains3dTransform);
+  }
+  if (aScaleList) {
+    ReadTransformList(result, aScaleList, aContext, aPresContext,
+                      aConditions, aRefBox, aContains3dTransform);
+  }
+  if (aTransformList) {
+    ReadTransformList(result, aTransformList, aContext, aPresContext,
+                      aConditions, aRefBox, aContains3dTransform);
   }
 
   float scale = float(nsPresContext::AppUnitsPerCSSPixel()) / aAppUnitsPerMatrixUnit;
@@ -742,6 +775,20 @@ ReadTransforms(const nsCSSValueList* aList,
   result.PostScale(scale, scale, scale);
 
   return result;
+}
+
+Matrix4x4
+ReadTransforms(const nsCSSValueList* aList,
+               nsStyleContext* aContext,
+               nsPresContext* aPresContext,
+               RuleNodeCacheConditions& aConditions,
+               TransformReferenceBox& aRefBox,
+               float aAppUnitsPerMatrixUnit,
+               bool* aContains3dTransform)
+{
+  return ReadTransforms(nullptr, nullptr, nullptr, aList, aContext,
+                        aPresContext, aConditions, aRefBox,
+                        aAppUnitsPerMatrixUnit, aContains3dTransform);
 }
 
 /*

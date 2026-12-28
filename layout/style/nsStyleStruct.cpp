@@ -3061,6 +3061,9 @@ nsStyleDisplay::nsStyleDisplay(nsPresContext* aContext)
   , mTransformStyle(NS_STYLE_TRANSFORM_STYLE_FLAT)
   , mTransformBox(NS_STYLE_TRANSFORM_BOX_BORDER_BOX)
   , mSpecifiedTransform(nullptr)
+  , mSpecifiedRotate(nullptr)
+  , mSpecifiedScale(nullptr)
+  , mSpecifiedTranslate(nullptr)
   , mTransformOrigin{ {0.5f, eStyleUnit_Percent}, // Transform is centered on origin
                       {0.5f, eStyleUnit_Percent},
                       {0, nsStyleCoord::CoordConstructor} }
@@ -3128,6 +3131,9 @@ nsStyleDisplay::nsStyleDisplay(const nsStyleDisplay& aSource)
   , mTransformStyle(aSource.mTransformStyle)
   , mTransformBox(aSource.mTransformBox)
   , mSpecifiedTransform(aSource.mSpecifiedTransform)
+  , mSpecifiedRotate(aSource.mSpecifiedRotate)
+  , mSpecifiedScale(aSource.mSpecifiedScale)
+  , mSpecifiedTranslate(aSource.mSpecifiedTranslate)
   , mTransformOrigin{ aSource.mTransformOrigin[0],
                       aSource.mTransformOrigin[1],
                       aSource.mTransformOrigin[2] }
@@ -3152,6 +3158,16 @@ nsStyleDisplay::nsStyleDisplay(const nsStyleDisplay& aSource)
   , mShapeOutside(aSource.mShapeOutside)
 {
   MOZ_COUNT_CTOR(nsStyleDisplay);
+}
+
+static bool
+SpecifiedTransformListChanged(const RefPtr<nsCSSValueSharedList>& aOld,
+                              const RefPtr<nsCSSValueSharedList>& aNew)
+{
+  if (!aOld != !aNew) {
+    return true;
+  }
+  return aOld && *aOld != *aNew;
 }
 
 nsChangeHint
@@ -3262,13 +3278,20 @@ nsStyleDisplay::CalcDifference(const nsStyleDisplay& aNewData) const
      */
     nsChangeHint transformHint = nsChangeHint(0);
 
-    if (!mSpecifiedTransform != !aNewData.mSpecifiedTransform ||
-        (mSpecifiedTransform &&
-         *mSpecifiedTransform != *aNewData.mSpecifiedTransform)) {
+    if (SpecifiedTransformListChanged(mSpecifiedTransform,
+                                      aNewData.mSpecifiedTransform) ||
+        SpecifiedTransformListChanged(mSpecifiedRotate,
+                                      aNewData.mSpecifiedRotate) ||
+        SpecifiedTransformListChanged(mSpecifiedScale,
+                                      aNewData.mSpecifiedScale) ||
+        SpecifiedTransformListChanged(mSpecifiedTranslate,
+                                      aNewData.mSpecifiedTranslate)) {
       transformHint |= nsChangeHint_UpdateTransformLayer;
 
-      if (mSpecifiedTransform &&
-          aNewData.mSpecifiedTransform) {
+      if ((mSpecifiedTransform || mSpecifiedRotate || mSpecifiedScale ||
+           mSpecifiedTranslate) &&
+          (aNewData.mSpecifiedTransform || aNewData.mSpecifiedRotate ||
+           aNewData.mSpecifiedScale || aNewData.mSpecifiedTranslate)) {
         transformHint |= nsChangeHint_UpdatePostTransformOverflow;
       } else {
         transformHint |= nsChangeHint_UpdateOverflow;

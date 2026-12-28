@@ -1675,6 +1675,101 @@ nsComputedDOMStyle::DoGetTransformStyle()
   return val.forget();
 }
 
+/* Serializes one of the individual transform properties.  These compute to
+ * their function with lengths made absolute, so unlike DoGetTransform we do
+ * not collapse to a matrix, except as a fallback for an unexpected shape.
+ */
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetIndividualTransform(const nsCSSValueSharedList* aList)
+{
+  RefPtr<nsROCSSPrimitiveValue> val = new nsROCSSPrimitiveValue;
+
+  if (!aList || !aList->mHead ||
+      aList->mHead->mValue.GetUnit() != eCSSUnit_Function) {
+    val->SetIdent(eCSSKeyword_none);
+    return val.forget();
+  }
+
+  const nsCSSValue::Array* array = aList->mHead->mValue.GetArrayValue();
+  nsAutoString result;
+  RuleNodeCacheConditions dummy;
+  nsStyleTransformMatrix::TransformReferenceBox refBox(mInnerFrame,
+                                                       nsSize(0, 0));
+
+  switch (nsStyleTransformMatrix::TransformFunctionOf(array)) {
+  case eCSSKeyword_scale:
+    result.AppendLiteral("scale(");
+    result.AppendFloat(array->Item(1).GetFloatValue());
+    if (array->Count() == 3) {
+      result.AppendLiteral(", ");
+      result.AppendFloat(array->Item(2).GetFloatValue());
+    }
+    result.Append(')');
+    break;
+
+  case eCSSKeyword_rotate: {
+    // Angles are stored in whatever unit was specified; degrees are canonical.
+    double degrees =
+      array->Item(1).GetAngleValueInRadians() * (180.0 / 3.141592653589793);
+    result.AppendLiteral("rotate(");
+    result.AppendFloat(float(degrees));
+    result.AppendLiteral("deg)");
+    break;
+  }
+
+  case eCSSKeyword_translate:
+    result.AppendLiteral("translate(");
+    result.AppendFloat(
+      nsStyleTransformMatrix::ProcessTranslatePart(
+        array->Item(1), mStyleContext, mStyleContext->PresContext(), dummy,
+        &refBox, &nsStyleTransformMatrix::TransformReferenceBox::Width));
+    result.AppendLiteral("px");
+    if (array->Count() == 3) {
+      result.AppendLiteral(", ");
+      result.AppendFloat(
+        nsStyleTransformMatrix::ProcessTranslatePart(
+          array->Item(2), mStyleContext, mStyleContext->PresContext(), dummy,
+          &refBox, &nsStyleTransformMatrix::TransformReferenceBox::Height));
+      result.AppendLiteral("px");
+    }
+    result.Append(')');
+    break;
+
+  default: {
+    bool dummyBool;
+    gfx::Matrix4x4 matrix =
+      nsStyleTransformMatrix::ReadTransforms(nullptr, nullptr, nullptr,
+                                             aList->mHead, mStyleContext,
+                                             mStyleContext->PresContext(),
+                                             dummy, refBox,
+                                             float(mozilla::AppUnitsPerCSSPixel()),
+                                             &dummyBool);
+    return MatrixToCSSValue(matrix);
+    }
+  }
+
+  val->SetString(result);
+  return val.forget();
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetRotate()
+{
+  return DoGetIndividualTransform(StyleDisplay()->mSpecifiedRotate);
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetScale()
+{
+  return DoGetIndividualTransform(StyleDisplay()->mSpecifiedScale);
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetTranslate()
+{
+  return DoGetIndividualTransform(StyleDisplay()->mSpecifiedTranslate);
+}
+
 /* If the property is "none", hand back "none" wrapped in a value.
  * Otherwise, compute the aggregate transform matrix and hands it back in a
  * "matrix" wrapper.

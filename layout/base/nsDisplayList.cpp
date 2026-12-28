@@ -6147,6 +6147,9 @@ nsDisplayTransform::FrameTransformProperties::FrameTransformProperties(const nsI
                                                                        const nsRect* aBoundsOverride)
   : mFrame(aFrame)
   , mTransformList(aFrame->StyleDisplay()->mSpecifiedTransform)
+  , mRotateList(aFrame->StyleDisplay()->mSpecifiedRotate)
+  , mScaleList(aFrame->StyleDisplay()->mSpecifiedScale)
+  , mTranslateList(aFrame->StyleDisplay()->mSpecifiedTranslate)
   , mToTransformOrigin(GetDeltaToTransformOrigin(aFrame, aAppUnitsPerPixel, aBoundsOverride))
 {
 }
@@ -6227,21 +6230,27 @@ nsDisplayTransform::GetResultingTransformMatrixInternal(const FrameTransformProp
   }
   
   /* Transformed frames always have a transform, or are preserving 3d (and might still have perspective!) */
-  if (aProperties.mTransformList) {
-    result = nsStyleTransformMatrix::ReadTransforms(aProperties.mTransformList->mHead,
-                                                    frame ? frame->StyleContext() : nullptr,
-                                                    frame ? frame->PresContext() : nullptr,
-                                                    dummy, refBox, aAppUnitsPerPixel,
-                                                    &dummyBool);
-  } else if (hasSVGTransforms) {
+  if (aProperties.mTransformList || aProperties.mRotateList ||
+      aProperties.mScaleList || aProperties.mTranslateList) {
+    result = nsStyleTransformMatrix::ReadTransforms(
+      aProperties.mTranslateList ? aProperties.mTranslateList->mHead : nullptr,
+      aProperties.mRotateList ? aProperties.mRotateList->mHead : nullptr,
+      aProperties.mScaleList ? aProperties.mScaleList->mHead : nullptr,
+      aProperties.mTransformList ? aProperties.mTransformList->mHead : nullptr,
+      frame ? frame->StyleContext() : nullptr,
+      frame ? frame->PresContext() : nullptr,
+      dummy, refBox, aAppUnitsPerPixel, &dummyBool);
+  }
+  if (hasSVGTransforms) {
     // Correct the translation components for zoom:
     float pixelsPerCSSPx = frame->PresContext()->AppUnitsPerCSSPixel() /
                              aAppUnitsPerPixel;
     svgTransform._31 *= pixelsPerCSSPx;
     svgTransform._32 *= pixelsPerCSSPx;
-    result = Matrix4x4::From2D(svgTransform);
+    // The SVG transform attribute is the innermost transform; the CSS chain
+    // (translate, rotate, scale, transform) composes on top of it.
+    result = result * Matrix4x4::From2D(svgTransform);
   }
-
 
   Matrix4x4 perspectiveMatrix;
   bool hasPerspective = aFlags & INCLUDE_PERSPECTIVE;

@@ -1860,7 +1860,20 @@ protected:
   // and replacing keywords with percentages
   bool ParsePositionValueForBasicShape(nsCSSValue& aOut);
 
+  /* Parses the 'rotate' property: none | <angle> | [ x | y | z |
+   * <number>{3} ] && <angle>.  The axis forms are stored as rotate3d(). */
+  bool ParseRotate(nsCSSPropertyID aProp);
 
+  /* Functions for parsing the individual transform properties (scale,
+   * translate).  Their values are bare and space-separated, and are stored as
+   * a synthesised transform-function array.  aFunction3D is substituted for
+   * aFunction when three components were parsed, so that the three-value forms
+   * map onto scale3d()/translate3d() rather than losing the z component. */
+  bool ParseIndividualTransform(nsCSSKeyword aFunction,
+                                nsCSSKeyword aFunction3D,
+                                const uint32_t aVariantMask[],
+                                uint16_t aMinElems, uint16_t aMaxElems,
+                                nsCSSPropertyID aProp);
   /* Functions for transform Parsing */
   bool ParseSingleTransform(bool aIsPrefixed, bool aDisallowRelativeValues,
                             nsCSSValue& aValue);
@@ -14794,6 +14807,27 @@ CSSParserImpl::ParsePropertyByFunction(nsCSSPropertyID aPropID)
     return ParseTextEmphasis();
   case eCSSProperty_will_change:
     return ParseWillChange();
+  case eCSSProperty_rotate: {
+    return ParseRotate(eCSSProperty_rotate);
+  }
+  case eCSSProperty_scale: {
+    static const uint32_t kScaleMask[] = {
+      VARIANT_NUMBER | VARIANT_PERCENT,
+      VARIANT_NUMBER | VARIANT_PERCENT,
+      VARIANT_NUMBER
+    };
+    return ParseIndividualTransform(eCSSKeyword_scale, eCSSKeyword_scale3d,
+                                    kScaleMask, 1U, 3U, eCSSProperty_scale);
+  }
+  case eCSSProperty_translate: {
+    static const uint32_t kTranslateMask[] = {
+      VARIANT_LPCALC, VARIANT_LPCALC, VARIANT_LENGTH
+    };
+    return ParseIndividualTransform(eCSSKeyword_translate,
+                                    eCSSKeyword_translate3d,
+                                    kTranslateMask, 1U, 3U,
+                                    eCSSProperty_translate);
+  }
   case eCSSProperty_transform:
     return ParseTransform(false);
   case eCSSProperty__moz_transform:
@@ -20079,6 +20113,215 @@ CSSParserImpl::ParseSingleTransform(bool aIsPrefixed,
     return false;
 
   return ParseFunction(keyword, variantMask, 0, minElems, maxElems, aValue);
+}
+
+bool
+CSSParserImpl::ParseIndividualTransform(nsCSSKeyword aFunction,
+                                        nsCSSKeyword aFunction3D,
+                                        const uint32_t aVariantMask[],
+                                        uint16_t aMinElems,
+                                        uint16_t aMaxElems,
+                                        nsCSSPropertyID aProp)
+{
+  nsCSSValue value;
+
+  // A single transform function is accepted alongside the bare form, e.g.
+  // scale: scale(1.2, 1.5).  Peek first: the inherit/none probe below consumes
+  // a function token before reporting that it does not match.
+  if (!GetToken(true)) {
+    return false;
+  }
+  bool isFunction = mToken.mType == eCSSToken_Function;
+  UngetToken();
+
+  if (isFunction) {
+    nsCSSValueSharedList* fnList = new nsCSSValueSharedList;
+    value.SetSharedListValue(fnList);
+    fnList->mHead = new nsCSSValueList;
+    if (!ParseSingleTransform(false, false, fnList->mHead->mValue) ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    AppendValue(aProp, value);
+    return true;
+  }
+
+  if (!ParseSingleTokenVariant(value, VARIANT_INHERIT | VARIANT_NONE,
+                               nullptr)) {
+    nsCSSValueSharedList* list = new nsCSSValueSharedList;
+    value.SetSharedListValue(list);
+    list->mHead = new nsCSSValueList;
+
+    AutoTArray<nsCSSValue, 3> args;
+    bool atEnd = false;
+    for (uint16_t index = 0; index < aMaxElems; ++index) {
+      nsCSSValue item;
+      if (ParseVariant(item, aVariantMask[index], nullptr) !=
+          CSSParseResult::Ok) {
+        return false;
+      }
+      args.AppendElement(item);
+      atEnd = CheckEndProperty();
+      if (atEnd) {
+        break;
+      }
+    }
+    if (args.Length() < aMinElems || !atEnd) {
+      return false;
+    }
+
+    // Three components can only be carried by the 3D form; the two- and
+    // one-component forms are handled by the shorthand expansion in
+    // AddTransformFunctions.
+    nsCSSKeyword keyword = args.Length() == 3 ? aFunction3D : aFunction;
+    RefPtr<nsCSSValue::Array> array =
+      list->mHead->mValue.InitFunction(keyword, args.Length());
+    for (uint32_t i = 0; i < args.Length(); ++i) {
+      array->Item(i + 1) = args[i];
+    }
+  }
+  AppendValue(aProp, value);
+  return true;
+}
+
+bool
+CSSParserImpl::ParseRotate(nsCSSPropertyID aProp)
+{
+  nsCSSValue value;
+
+  // rotate: rotate(45deg) / rotate3d(1, 1, 0, 45deg).  Peeked before the
+  // inherit/none probe, which consumes a function token.
+  if (!GetToken(true)) {
+    return false;
+  }
+  bool isFunction = mToken.mType == eCSSToken_Function;
+  UngetToken();
+
+  if (isFunction) {
+    nsCSSValueSharedList* fnList = new nsCSSValueSharedList;
+    value.SetSharedListValue(fnList);
+    fnList->mHead = new nsCSSValueList;
+    if (!ParseSingleTransform(false, false, fnList->mHead->mValue) ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    AppendValue(aProp, value);
+    return true;
+  }
+
+  // 'none', 'inherit', 'initial', 'unset' and 'revert' must be alone.
+  if (ParseSingleTokenVariant(value, VARIANT_INHERIT | VARIANT_NONE, nullptr)) {
+    AppendValue(aProp, value);
+    return true;
+  }
+
+  AutoTArray<nsCSSValue, 4> args;
+  nsCSSKeyword keyword = eCSSKeyword_rotate;
+
+  if (!GetToken(true)) {
+    return false;
+  }
+
+  // The first token decides the shape: an axis keyword, a non-zero number, or
+  // a unitless zero, which is both a valid angle and a valid axis component.
+  int32_t axis = -1;
+  bool numericAxis = false;
+  bool leadingZero = false;
+
+  if (mToken.mType == eCSSToken_Ident) {
+    if (mToken.mIdent.LowerCaseEqualsLiteral("x")) {
+      axis = 0;
+    } else if (mToken.mIdent.LowerCaseEqualsLiteral("y")) {
+      axis = 1;
+    } else if (mToken.mIdent.LowerCaseEqualsLiteral("z")) {
+      axis = 2;
+    } else {
+      return false;
+    }
+  } else if (mToken.mType == eCSSToken_Number) {
+    if (mToken.mNumber != 0.0f) {
+      // rotate: <number>{3} <angle>; the first component is already read.
+      nsCSSValue component;
+      component.SetFloatValue(mToken.mNumber, eCSSUnit_Number);
+      args.AppendElement(component);
+      numericAxis = true;
+    } else {
+      leadingZero = true;
+    }
+  }
+
+  if (axis >= 0) {
+    // rotate: <x|y|z> <angle>
+    for (int32_t i = 0; i < 3; ++i) {
+      nsCSSValue component;
+      component.SetFloatValue(i == axis ? 1.0f : 0.0f, eCSSUnit_Number);
+      args.AppendElement(component);
+    }
+    nsCSSValue angle;
+    if (ParseVariant(angle, VARIANT_ANGLE_OR_ZERO, nullptr) !=
+          CSSParseResult::Ok ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    args.AppendElement(angle);
+    keyword = eCSSKeyword_rotate3d;
+  } else if (leadingZero) {
+    float zero = mToken.mNumber;
+    if (CheckEndProperty()) {
+      // rotate: 0
+      nsCSSValue angle;
+      angle.SetFloatValue(zero, eCSSUnit_Degree);
+      args.AppendElement(angle);
+    } else {
+      // rotate: 0 <number> <number> <angle>
+      nsCSSValue component;
+      component.SetFloatValue(zero, eCSSUnit_Number);
+      args.AppendElement(component);
+      numericAxis = true;
+    }
+  }
+
+  if (numericAxis) {
+    // rotate: <number>{3} <angle>
+    for (uint32_t i = args.Length(); i < 3; ++i) {
+      nsCSSValue component;
+      if (ParseVariant(component, VARIANT_NUMBER, nullptr) !=
+          CSSParseResult::Ok) {
+        return false;
+      }
+      args.AppendElement(component);
+    }
+    nsCSSValue angle;
+    if (ParseVariant(angle, VARIANT_ANGLE_OR_ZERO, nullptr) !=
+          CSSParseResult::Ok ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    args.AppendElement(angle);
+    keyword = eCSSKeyword_rotate3d;
+  } else if (axis < 0 && !leadingZero) {
+    // rotate: <angle>
+    UngetToken();
+    nsCSSValue angle;
+    if (ParseVariant(angle, VARIANT_ANGLE_OR_ZERO, nullptr) !=
+          CSSParseResult::Ok ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    args.AppendElement(angle);
+  }
+
+  nsCSSValueSharedList* list = new nsCSSValueSharedList;
+  value.SetSharedListValue(list);
+  list->mHead = new nsCSSValueList;
+  RefPtr<nsCSSValue::Array> array =
+    list->mHead->mValue.InitFunction(keyword, args.Length());
+  for (uint32_t i = 0; i < args.Length(); ++i) {
+    array->Item(i + 1) = args[i];
+  }
+
+  AppendValue(aProp, value);
+  return true;
 }
 
 /* Parses a transform property list by continuously reading in properties

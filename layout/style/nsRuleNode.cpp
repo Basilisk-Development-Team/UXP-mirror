@@ -7956,6 +7956,115 @@ nsRuleNode::ComputeDisplayData(void* aStartStruct,
     MOZ_ASSERT(false, "unrecognized transform unit");
   }
 
+  /* The individual transform properties.  These are stored the same way as
+   * 'transform', as a shared list holding a single transform function, and
+   * compose ahead of it.  eCSSUnit_Null must leave the inherited value in
+   * place. */
+  const nsCSSValue* rotateValue = aRuleData->ValueForRotate();
+  switch (rotateValue->GetUnit()) {
+  case eCSSUnit_Null:
+    break;
+
+  case eCSSUnit_Initial:
+  case eCSSUnit_Unset:
+  case eCSSUnit_Revert:
+  case eCSSUnit_None:
+    display->mSpecifiedRotate = nullptr;
+    break;
+
+  case eCSSUnit_Inherit:
+    display->mSpecifiedRotate = parentDisplay->mSpecifiedRotate;
+    conditions.SetUncacheable();
+    break;
+
+  case eCSSUnit_SharedList: {
+    nsCSSValueSharedList* list = rotateValue->GetSharedListValue();
+    nsCSSValueList* head = list->mHead;
+    MOZ_ASSERT(head, "rotate list must have at least one item");
+    // can get a _None in here from animation
+    if (head->mValue.GetUnit() == eCSSUnit_None) {
+      MOZ_ASSERT(head->mNext == nullptr, "none must be alone");
+      display->mSpecifiedRotate = nullptr;
+    } else {
+      display->mSpecifiedRotate = list;
+    }
+    break;
+  }
+
+  default:
+    MOZ_ASSERT(false, "unrecognized rotate unit");
+  }
+
+  const nsCSSValue* scaleValue = aRuleData->ValueForScale();
+  switch (scaleValue->GetUnit()) {
+  case eCSSUnit_Null:
+    break;
+
+  case eCSSUnit_Initial:
+  case eCSSUnit_Unset:
+  case eCSSUnit_Revert:
+  case eCSSUnit_None:
+    display->mSpecifiedScale = nullptr;
+    break;
+
+  case eCSSUnit_Inherit:
+    display->mSpecifiedScale = parentDisplay->mSpecifiedScale;
+    conditions.SetUncacheable();
+    break;
+
+  case eCSSUnit_SharedList: {
+    nsCSSValueSharedList* list = scaleValue->GetSharedListValue();
+    nsCSSValueList* head = list->mHead;
+    MOZ_ASSERT(head, "scale list must have at least one item");
+    // can get a _None in here from animation
+    if (head->mValue.GetUnit() == eCSSUnit_None) {
+      MOZ_ASSERT(head->mNext == nullptr, "none must be alone");
+      display->mSpecifiedScale = nullptr;
+    } else {
+      display->mSpecifiedScale = list;
+    }
+    break;
+  }
+
+  default:
+    MOZ_ASSERT(false, "unrecognized scale unit");
+  }
+
+  const nsCSSValue* translateValue = aRuleData->ValueForTranslate();
+  switch (translateValue->GetUnit()) {
+  case eCSSUnit_Null:
+    break;
+
+  case eCSSUnit_Initial:
+  case eCSSUnit_Unset:
+  case eCSSUnit_Revert:
+  case eCSSUnit_None:
+    display->mSpecifiedTranslate = nullptr;
+    break;
+
+  case eCSSUnit_Inherit:
+    display->mSpecifiedTranslate = parentDisplay->mSpecifiedTranslate;
+    conditions.SetUncacheable();
+    break;
+
+  case eCSSUnit_SharedList: {
+    nsCSSValueSharedList* list = translateValue->GetSharedListValue();
+    nsCSSValueList* head = list->mHead;
+    MOZ_ASSERT(head, "translate list must have at least one item");
+    // can get a _None in here from animation
+    if (head->mValue.GetUnit() == eCSSUnit_None) {
+      MOZ_ASSERT(head->mNext == nullptr, "none must be alone");
+      display->mSpecifiedTranslate = nullptr;
+    } else {
+      display->mSpecifiedTranslate = list;
+    }
+    break;
+  }
+
+  default:
+    MOZ_ASSERT(false, "unrecognized translate unit");
+  }
+
   /* Convert the nsCSSValueList into a will-change bitfield for fast lookup */
   const nsCSSValue* willChangeValue = aRuleData->ValueForWillChange();
   switch (willChangeValue->GetUnit()) {
