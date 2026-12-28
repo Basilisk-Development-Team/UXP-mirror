@@ -1812,16 +1812,64 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
     if (leftmost == relative->mSelectors) {
       char combinator = leftmost->mNext->mOperator;
       if (combinator == '>' || combinator == '+' || combinator == '~') {
+        bool useSiblingCache = (combinator == '~' && !aList->mNext &&
+                                aAnchor->GetParent());
+        auto& sibCache = aTreeMatchContext.mLastHasSibling;
+        if (useSiblingCache &&
+            sibCache.mParent == aAnchor->GetParent() &&
+            sibCache.mSelector == aList) {
+          if (aAnchor == sibCache.mNextAnchor) {
+            sibCache.mPrevAnchor = nullptr;
+            if (!sibCache.mHasMatch) {
+              sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+              return false;
+            }
+            if (aAnchor != sibCache.mLastMatched) {
+              sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+              return true;
+            }
+          } else if (aAnchor == sibCache.mPrevAnchor) {
+            sibCache.mNextAnchor = nullptr;
+            sibCache.mPrevAnchor = aAnchor->GetPreviousElementSibling();
+            if (sibCache.mHasMatch) {
+              return true;
+            }
+            Element* nextSib = aAnchor->GetNextElementSibling();
+            if (nextSib &&
+                matchesCandidate(nextSib, relative, aTreeMatchContext)) {
+              sibCache.mLastMatched = nextSib;
+              sibCache.mHasMatch = true;
+              return true;
+            }
+            return false;
+          }
+        }
         Element* candidate = combinator == '>'
           ? aAnchor->GetFirstElementChild()
           : aAnchor->GetNextElementSibling();
         for (; candidate; candidate = candidate->GetNextElementSibling()) {
           if (matchesCandidate(candidate, relative, aTreeMatchContext)) {
+            if (useSiblingCache) {
+              sibCache.mParent = aAnchor->GetParent();
+              sibCache.mSelector = aList;
+              sibCache.mLastMatched = candidate;
+              sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+              sibCache.mPrevAnchor = aAnchor->GetPreviousElementSibling();
+              sibCache.mHasMatch = true;
+            }
             return true;
           }
           if (combinator == '+') {
             break;
           }
+        }
+        if (useSiblingCache) {
+          sibCache.mParent = aAnchor->GetParent();
+          sibCache.mSelector = aList;
+          sibCache.mLastMatched = nullptr;
+          sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+          sibCache.mPrevAnchor = aAnchor->GetPreviousElementSibling();
+          sibCache.mHasMatch = false;
         }
         continue;
       }

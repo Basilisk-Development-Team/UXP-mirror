@@ -485,6 +485,25 @@ struct MOZ_STACK_CLASS TreeMatchContext {
   };
   HasMatchCacheEntry mLastHasMatch;
   nsTArray<HasMatchCacheEntry> mHasMatchCache;
+
+  struct HasSiblingCacheEntry {
+    nsINode* mParent;
+    nsCSSSelectorList* mSelector;
+    Element* mLastMatched;
+    Element* mNextAnchor;
+    Element* mPrevAnchor;
+    bool mHasMatch;
+    HasSiblingCacheEntry()
+      : mParent(nullptr)
+      , mSelector(nullptr)
+      , mLastMatched(nullptr)
+      , mNextAnchor(nullptr)
+      , mPrevAnchor(nullptr)
+      , mHasMatch(false)
+    {
+    }
+  };
+  HasSiblingCacheEntry mLastHasSibling;
 };
 
 struct MOZ_STACK_CLASS RuleProcessorData {
