@@ -99,6 +99,14 @@ RestyleManager::RestyleManager(nsPresContext* aPresContext)
                      ELEMENT_IS_POTENTIAL_RESTYLE_ROOT |
                      ELEMENT_IS_CONDITIONAL_RESTYLE_ANCESTOR)
   , mIsProcessingRestyles(false)
+  , mPendingHasAttrElement(nullptr)
+  , mPendingHasAttrAtom(nullptr)
+  , mPendingHasHint(nsRestyleHint(0))
+  , mPendingHasStateElement(nullptr)
+  , mPendingHasStateHint(nsRestyleHint(0))
+  , mPendingHasRemovalContainer(nullptr)
+  , mPendingHasRemovalChild(nullptr)
+  , mPendingHasRemovalHint(nsRestyleHint(0))
 #ifdef RESTYLE_LOGGING
   , mLoggingDepth(0)
 #endif
@@ -262,7 +270,9 @@ RestyleManager::ContentStateChanged(nsIContent* aContent,
   ContentStateChangedInternal(aElement, aStateMask, &changeHint, &restyleHint);
 
   PostRestyleEvent(aElement, restyleHint, changeHint);
-  RestyleForHasPseudoClassChange(aElement, aStateMask);
+  if (!ApplyHasStatePostMatches(aElement, aStateMask)) {
+    RestyleForHasPseudoClassChange(aElement, aStateMask);
+  }
 }
 
 // Forwarded nsIMutationObserver method, to handle restyling.
@@ -285,10 +295,7 @@ RestyleManager::AttributeWillChange(Element* aElement,
   PostRestyleEvent(aElement, rshint, nsChangeHint(0), &rsdata);
   // Class values are preparsed by Element before this notification. Compare
   // membership now: AttributeChanged need not receive the previous value.
-  if (aNameSpaceID == kNameSpaceID_None && aAttribute == nsGkAtoms::_class) {
-    RestyleForHasPseudoClassChange(aElement, EventStates(), aAttribute,
-                                   aNewValue, true);
-  }
+  SnapshotHasPreMatches(aElement, aAttribute);
 }
 
 // Forwarded nsIMutationObserver method, to handle restyling (and
@@ -380,7 +387,7 @@ RestyleManager::AttributeChanged(Element* aElement,
                                            aOldValue,
                                            rsdata);
   PostRestyleEvent(aElement, rshint, hint, &rsdata);
-  if (aNameSpaceID != kNameSpaceID_None || aAttribute != nsGkAtoms::_class) {
+  if (!ApplyHasPostMatches(aElement, aAttribute)) {
     RestyleForHasPseudoClassChange(aElement, EventStates(), aAttribute);
   }
 }
@@ -534,7 +541,11 @@ RestyleManager::RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint,
   nsRestyleHint effectiveHint = aHint;
   if ((effectiveHint & (eRestyle_Subtree | eRestyle_LaterSiblings)) &&
       !aAnchor->IsAffectedByNonSubjectHas()) {
-    effectiveHint = nsRestyleHint(effectiveHint & ~(eRestyle_Subtree | eRestyle_LaterSiblings));
+    if (effectiveHint & eRestyle_Subtree) {
+      effectiveHint = nsRestyleHint(effectiveHint | eRestyle_Self);
+    }
+    effectiveHint = nsRestyleHint(
+      effectiveHint & ~(eRestyle_Subtree | eRestyle_LaterSiblings));
     if (!effectiveHint) {
       return;
     }
@@ -552,18 +563,362 @@ RestyleManager::RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint,
   PostRestyleEvent(aAnchor, effectiveHint, nsChangeHint(0));
 }
 
+static void
+SnapshotSelectorHasLists(nsCSSSelector* aSel,
+                         Element* aAnchor,
+                         TreeMatchContext& aMatchCtx,
+                         nsTArray<RestyleManager::HasPreMatchEntry>& aOut)
+{
+  for (nsCSSSelector* negation = aSel; negation;
+       negation = negation->mNegations) {
+    for (nsPseudoClassList* pc = negation->mPseudoClassList; pc;
+         pc = pc->mNext) {
+      if (!pc->u.mSelectorList) {
+        continue;
+      }
+      if (pc->mType == CSSPseudoClassType::has) {
+        bool matched = nsCSSRuleUtils::RelativeSelectorListMatches(
+          aAnchor, pc->u.mSelectorList, aMatchCtx);
+        RestyleManager::HasPreMatchEntry* entry = aOut.AppendElement();
+        entry->mAnchor = aAnchor;
+        entry->mHasList = pc->u.mSelectorList;
+        entry->mMatched = matched;
+      } else if (nsCSSPseudoClasses::HasSelectorListArg(pc->mType)) {
+        for (nsCSSSelectorList* branch = pc->u.mSelectorList; branch;
+             branch = branch->mNext) {
+          if (branch->mSelectors) {
+            SnapshotSelectorHasLists(branch->mSelectors, aAnchor, aMatchCtx,
+                                     aOut);
+          }
+        }
+      }
+    }
+  }
+}
+
+static nsRestyleHint
+EffectiveHasRestyleHint(Element* aAnchor, nsRestyleHint aHint)
+{
+  nsRestyleHint effectiveHint = aHint;
+  if ((effectiveHint & (eRestyle_Subtree | eRestyle_LaterSiblings)) &&
+      !aAnchor->IsAffectedByNonSubjectHas()) {
+    if (effectiveHint & eRestyle_Subtree) {
+      effectiveHint = nsRestyleHint(effectiveHint | eRestyle_Self);
+    }
+    effectiveHint = nsRestyleHint(
+      effectiveHint & ~(eRestyle_Subtree | eRestyle_LaterSiblings));
+  }
+  if ((effectiveHint & eRestyle_LaterSiblings) &&
+      !aAnchor->GetNextElementSibling()) {
+    effectiveHint = nsRestyleHint(effectiveHint & ~eRestyle_LaterSiblings);
+  }
+  return effectiveHint;
+}
+
+static void
+SnapshotAnchorForHasList(Element* aAnchor,
+                         const nsTArray<nsCSSSelector*>& aAnchors,
+                         nsCaseTreatment aCaseSensitive,
+                         TreeMatchContext& aMatchCtx,
+                         RestyleTracker& aPendingRestyles,
+                         nsRestyleHint aHint,
+                         nsTArray<RestyleManager::HasPreMatchEntry>& aOut)
+{
+  if (!aAnchor || !aAnchor->IsAffectedByHas()) {
+    return;
+  }
+  // Skip re-evaluating :has() on anchors already queued with the required hint.
+  nsRestyleHint effectiveHint = EffectiveHasRestyleHint(aAnchor, aHint);
+  if (!effectiveHint) {
+    return;
+  }
+  if (aAnchor->HasFlag(ELEMENT_IS_POTENTIAL_RESTYLE_ROOT)) {
+    nsRestyleHint existing = aPendingRestyles.GetRestyleHint(aAnchor);
+    if ((existing & effectiveHint) == effectiveHint) {
+      return;
+    }
+  }
+  for (nsCSSSelector* sel : aAnchors) {
+    // Do not filter with HasAnchorCouldMatch before the mutation: adding a
+    // class/attribute can make a previously non-matching anchor match afterward.
+    SnapshotSelectorHasLists(sel, aAnchor, aMatchCtx, aOut);
+  }
+}
+
+static void
+SnapshotHasCandidates(nsINode* aContainer,
+                      nsINode* aSiblingStart,
+                      uint8_t aDirections,
+                      const nsTArray<nsCSSSelector*>& aAnchors,
+                      nsIDocument* aDoc,
+                      RestyleTracker& aPendingRestyles,
+                      nsRestyleHint aHint,
+                      nsTArray<RestyleManager::HasPreMatchEntry>& aOut)
+{
+  nsCaseTreatment caseSensitive =
+    (aDoc->GetCompatibilityMode() == eCompatibility_NavQuirks)
+    ? eIgnoreCase : eCaseMatters;
+  TreeMatchContext matchCtx(false, nsRuleWalker::eRelevantLinkUnvisited, aDoc,
+                            TreeMatchContext::eNeverMatchVisited);
+
+  if (aDirections & nsIStyleRuleProcessor::eHasDirAncestor) {
+    if (aContainer->IsElement()) {
+      SnapshotAnchorForHasList(aContainer->AsElement(), aAnchors, caseSensitive,
+                               matchCtx, aPendingRestyles, aHint, aOut);
+    }
+    for (Element* anc = aContainer->GetParentElement(); anc;
+         anc = anc->GetParentElement()) {
+      SnapshotAnchorForHasList(anc, aAnchors, caseSensitive, matchCtx,
+                               aPendingRestyles, aHint, aOut);
+    }
+  } else if (aDirections & nsIStyleRuleProcessor::eHasDirParent) {
+    if (aContainer->IsElement()) {
+      SnapshotAnchorForHasList(aContainer->AsElement(), aAnchors, caseSensitive,
+                               matchCtx, aPendingRestyles, aHint, aOut);
+    }
+    SnapshotAnchorForHasList(aContainer->GetParentElement(), aAnchors,
+                             caseSensitive, matchCtx, aPendingRestyles, aHint,
+                             aOut);
+  }
+  if (aDirections & nsIStyleRuleProcessor::eHasDirPrevSiblings) {
+    for (Element* sib = aSiblingStart->GetPreviousElementSibling(); sib;
+         sib = sib->GetPreviousElementSibling()) {
+      SnapshotAnchorForHasList(sib, aAnchors, caseSensitive, matchCtx,
+                               aPendingRestyles, aHint, aOut);
+    }
+    Element* startAnc =
+      (aContainer != aSiblingStart && aContainer->IsElement())
+        ? aContainer->AsElement()
+        : aContainer->GetParentElement();
+    for (Element* anc = startAnc; anc; anc = anc->GetParentElement()) {
+      for (Element* sib = anc->GetPreviousElementSibling(); sib;
+           sib = sib->GetPreviousElementSibling()) {
+        SnapshotAnchorForHasList(sib, aAnchors, caseSensitive, matchCtx,
+                                 aPendingRestyles, aHint, aOut);
+      }
+    }
+  } else if (aDirections & nsIStyleRuleProcessor::eHasDirPrevElementSibling) {
+    SnapshotAnchorForHasList(aSiblingStart->GetPreviousElementSibling(),
+                             aAnchors, caseSensitive, matchCtx,
+                             aPendingRestyles, aHint, aOut);
+  }
+}
+
+void
+RestyleManager::SnapshotHasPreMatches(Element* aElement, nsIAtom* aAttribute)
+{
+  mPendingHasPreMatches.Clear();
+  mPendingHasAttrElement = nullptr;
+  mPendingHasAttrAtom = nullptr;
+  mPendingHasHint = nsRestyleHint(0);
+
+  if (!aElement || !aAttribute || aElement->IsInNativeAnonymousSubtree()) {
+    return;
+  }
+  nsRestyleHint hint = nsRestyleHint(0);
+  uint8_t directions = 0;
+  AutoTArray<nsCSSSelector*, 8> anchors;
+  bool allAnchors = false;
+  if (!StyleSet()->HasDependentStyleForHasChange(
+        aElement, EventStates(), aAttribute, nullptr, false,
+        nullptr, false, false, hint, directions, &anchors, &allAnchors)) {
+    return;
+  }
+  if (allAnchors || anchors.IsEmpty()) {
+    return;
+  }
+  nsIDocument* doc = aElement->OwnerDoc();
+  if (!doc) {
+    return;
+  }
+  SnapshotHasCandidates(aElement, aElement, directions, anchors, doc,
+                        mPendingRestyles, hint, mPendingHasPreMatches);
+  mPendingHasAttrElement = aElement;
+  mPendingHasAttrAtom = aAttribute;
+  mPendingHasHint = hint;
+}
+
 void
 RestyleManager::ContentStateWillChange(nsIContent* aContent,
                                        EventStates aStateMask)
 {
-  // Hook ready for pre/post :has() state flip detection.
+  mPendingHasStatePreMatches.Clear();
+  mPendingHasStateElement = nullptr;
+  mPendingHasStateMask = EventStates();
+  mPendingHasStateHint = nsRestyleHint(0);
+
+  if (!aContent || !aContent->IsElement() ||
+      aContent->IsInNativeAnonymousSubtree()) {
+    return;
+  }
+  Element* element = aContent->AsElement();
+  nsRestyleHint hint = nsRestyleHint(0);
+  uint8_t directions = 0;
+  AutoTArray<nsCSSSelector*, 8> anchors;
+  bool allAnchors = false;
+  if (!StyleSet()->HasDependentStyleForHasChange(
+        element, aStateMask, nullptr, nullptr, false,
+        nullptr, false, false, hint, directions, &anchors, &allAnchors)) {
+    return;
+  }
+  if (allAnchors || anchors.IsEmpty()) {
+    return;
+  }
+  nsIDocument* doc = element->OwnerDoc();
+  if (!doc) {
+    return;
+  }
+  SnapshotHasCandidates(element, element, directions, anchors, doc,
+                        mPendingRestyles, hint, mPendingHasStatePreMatches);
+  mPendingHasStateElement = element;
+  mPendingHasStateMask = aStateMask;
+  mPendingHasStateHint = hint;
 }
 
 void
 RestyleManager::ContentWillBeRemoved(nsINode* aContainer,
                                      nsIContent* aChild)
 {
-  // Hook ready for pre/post :has() removal flip detection.
+  mPendingHasRemovalPreMatches.Clear();
+  mPendingHasRemovalContainer = nullptr;
+  mPendingHasRemovalChild = nullptr;
+  mPendingHasRemovalHint = nsRestyleHint(0);
+
+  if (!aContainer || !aChild || aContainer->IsInNativeAnonymousSubtree()) {
+    return;
+  }
+  nsRestyleHint hint = nsRestyleHint(0);
+  uint8_t directions = 0;
+  AutoTArray<nsCSSSelector*, 8> anchors;
+  bool allAnchors = false;
+  if (!StyleSet()->HasDependentStyleForHasChange(
+        aContainer, EventStates(), nullptr, nullptr,
+        aChild->IsNodeOfType(nsINode::eTEXT), aChild, false, false,
+        hint, directions, &anchors, &allAnchors)) {
+    return;
+  }
+  if (allAnchors || anchors.IsEmpty() ||
+      directions == nsIStyleRuleProcessor::eHasDirAncestor) {
+    return;
+  }
+  nsIDocument* doc = aContainer->OwnerDoc();
+  if (!doc) {
+    return;
+  }
+  SnapshotHasCandidates(aContainer, aChild, directions, anchors, doc,
+                        mPendingRestyles, hint, mPendingHasRemovalPreMatches);
+  mPendingHasRemovalContainer = aContainer;
+  mPendingHasRemovalChild = aChild;
+  mPendingHasRemovalHint = hint;
+}
+
+static bool
+ApplyHasPostMatchesCommon(RestyleManager* aSelf,
+                          RestyleTracker& aPendingRestyles,
+                          nsIDocument* aDoc,
+                          nsRestyleHint aHint,
+                          const nsTArray<RestyleManager::HasPreMatchEntry>& aEntries)
+{
+  if (aEntries.IsEmpty()) {
+    return true;
+  }
+  if (!aDoc) {
+    return false;
+  }
+  TreeMatchContext matchCtx(false, nsRuleWalker::eRelevantLinkUnvisited, aDoc,
+                            TreeMatchContext::eNeverMatchVisited);
+
+  for (const RestyleManager::HasPreMatchEntry& entry : aEntries) {
+    bool postMatched = nsCSSRuleUtils::RelativeSelectorListMatches(
+      entry.mAnchor, entry.mHasList, matchCtx);
+    if (postMatched == entry.mMatched) {
+      continue;
+    }
+    nsRestyleHint effectiveHint = aHint;
+    if ((effectiveHint & (eRestyle_Subtree | eRestyle_LaterSiblings)) &&
+        !entry.mAnchor->IsAffectedByNonSubjectHas()) {
+      if (effectiveHint & eRestyle_Subtree) {
+        effectiveHint = nsRestyleHint(effectiveHint | eRestyle_Self);
+      }
+      effectiveHint = nsRestyleHint(
+        effectiveHint & ~(eRestyle_Subtree | eRestyle_LaterSiblings));
+      if (!effectiveHint) {
+        continue;
+      }
+    }
+    if ((effectiveHint & eRestyle_LaterSiblings) &&
+        !entry.mAnchor->GetNextElementSibling()) {
+      effectiveHint = nsRestyleHint(effectiveHint & ~eRestyle_LaterSiblings);
+    }
+    if (entry.mAnchor->HasFlag(ELEMENT_IS_POTENTIAL_RESTYLE_ROOT)) {
+      nsRestyleHint existing = aPendingRestyles.GetRestyleHint(entry.mAnchor);
+      if ((existing & effectiveHint) == effectiveHint) {
+        continue;
+      }
+    }
+    aSelf->PostRestyleEvent(entry.mAnchor, effectiveHint, nsChangeHint(0));
+  }
+  return true;
+}
+
+bool
+RestyleManager::ApplyHasPostMatches(Element* aElement, nsIAtom* aAttribute)
+{
+  if (mPendingHasAttrElement != aElement ||
+      mPendingHasAttrAtom != aAttribute) {
+    return false;
+  }
+  AutoTArray<HasPreMatchEntry, 16> entries;
+  entries.SwapElements(mPendingHasPreMatches);
+  nsRestyleHint hint = mPendingHasHint;
+  mPendingHasAttrElement = nullptr;
+  mPendingHasAttrAtom = nullptr;
+  mPendingHasHint = nsRestyleHint(0);
+  bool handled = ApplyHasPostMatchesCommon(this, mPendingRestyles,
+                                           aElement->OwnerDoc(), hint, entries);
+  if (aAttribute == nsGkAtoms::_class || aAttribute == nsGkAtoms::id) {
+    // SnapshotHasPreMatches ran before the mutation and did not see newly
+    // added classes or ids. Also run RestyleForHasPseudoClassChange so
+    // post-mutation additions are checked.
+    return false;
+  }
+  return handled;
+}
+
+bool
+RestyleManager::ApplyHasStatePostMatches(Element* aElement,
+                                         EventStates aStateMask)
+{
+  if (mPendingHasStateElement != aElement ||
+      mPendingHasStateMask != aStateMask) {
+    return false;
+  }
+  AutoTArray<HasPreMatchEntry, 16> entries;
+  entries.SwapElements(mPendingHasStatePreMatches);
+  nsRestyleHint hint = mPendingHasStateHint;
+  mPendingHasStateElement = nullptr;
+  mPendingHasStateMask = EventStates();
+  mPendingHasStateHint = nsRestyleHint(0);
+  return ApplyHasPostMatchesCommon(this, mPendingRestyles, aElement->OwnerDoc(),
+                                   hint, entries);
+}
+
+bool
+RestyleManager::ApplyHasRemovalPostMatches(nsINode* aContainer,
+                                           nsIContent* aOldChild)
+{
+  if (mPendingHasRemovalContainer != aContainer ||
+      mPendingHasRemovalChild != aOldChild) {
+    return false;
+  }
+  AutoTArray<HasPreMatchEntry, 16> entries;
+  entries.SwapElements(mPendingHasRemovalPreMatches);
+  nsRestyleHint hint = mPendingHasRemovalHint;
+  mPendingHasRemovalContainer = nullptr;
+  mPendingHasRemovalChild = nullptr;
+  mPendingHasRemovalHint = nsRestyleHint(0);
+  return ApplyHasPostMatchesCommon(this, mPendingRestyles,
+                                   aContainer->OwnerDoc(), hint, entries);
 }
 
 void
@@ -888,9 +1243,11 @@ RestyleManager::ContentRemoved(nsINode* aContainer,
   // For ContentRemoved, aOldChild is already unlinked; pass aFollowingSibling
   // so RestyleForHasPseudoClassChange can find the previous element sibling
   // in O(1) without scanning all children.
-  RestyleForHasPseudoClassChange(aContainer, EventStates(), nullptr, nullptr,
-                                false, aOldChild->IsNodeOfType(nsINode::eTEXT),
-                                aFollowingSibling, false, true, aOldChild);
+  if (!ApplyHasRemovalPostMatches(aContainer, aOldChild)) {
+    RestyleForHasPseudoClassChange(aContainer, EventStates(), nullptr, nullptr,
+                                  false, aOldChild->IsNodeOfType(nsINode::eTEXT),
+                                  aFollowingSibling, false, true, aOldChild);
+  }
 
   if (!aContainer->IsElement()) {
     return;

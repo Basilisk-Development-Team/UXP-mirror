@@ -1963,7 +1963,7 @@ nsCSSRuleUtils::RelativeSelectorListMatches(
 
   // Register dependencies above even on a hit: the same anchor can be
   // reached through an outer sibling combinator later in this traversal.
-  bool canCache = aTreeMatchContext.mForStyling &&
+  bool canCache =
     !aTreeMatchContext.mForScopedStyle &&
     !aTreeMatchContext.HasSpecifiedScope() &&
     !aTreeMatchContext.mScopedRoot &&
