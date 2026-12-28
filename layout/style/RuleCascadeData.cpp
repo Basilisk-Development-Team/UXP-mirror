@@ -1849,6 +1849,7 @@ RuleCascadeData::RuleCascadeData(bool aQuirksMode)
   , mHasSelectors(false)
   , mHasSiblingSelectors(false)
   , mHasEmptySelectors(false)
+  , mHasStructuralSelectors(false)
   , mQuirksMode(aQuirksMode)
 {
   memset(mPseudoElementRuleHashes, 0, sizeof(mPseudoElementRuleHashes));
@@ -2555,6 +2556,10 @@ RuleCascadeData::AddHasSelector(nsCSSSelector* aAnchorSelector,
       }
       for (nsPseudoClassList* pseudo = sel->mPseudoClassList;
            pseudo; pseudo = pseudo->mNext) {
+        if (pseudo->mType == CSSPseudoClassType::lang ||
+            pseudo->mType == CSSPseudoClassType::dir) {
+          mHasStructuralSelectors = true;
+        }
         EventStates stateDeps =
           nsCSSPseudoClasses::sPseudoClassStateDependences[
             static_cast<CSSPseudoClassTypeBase>(pseudo->mType)];
@@ -2574,6 +2579,17 @@ RuleCascadeData::AddHasSelector(nsCSSSelector* aAnchorSelector,
                    pseudo->mType == CSSPseudoClassType::mozOnlyWhitespace) {
           mHasEmptySelectors = true;
           entry.mNeedsTextChange = true;
+        } else if (pseudo->mType == CSSPseudoClassType::firstChild ||
+                   pseudo->mType == CSSPseudoClassType::lastChild ||
+                   pseudo->mType == CSSPseudoClassType::onlyChild ||
+                   pseudo->mType == CSSPseudoClassType::firstOfType ||
+                   pseudo->mType == CSSPseudoClassType::lastOfType ||
+                   pseudo->mType == CSSPseudoClassType::onlyOfType ||
+                   pseudo->mType == CSSPseudoClassType::nthChild ||
+                   pseudo->mType == CSSPseudoClassType::nthLastChild ||
+                   pseudo->mType == CSSPseudoClassType::nthOfType ||
+                   pseudo->mType == CSSPseudoClassType::nthLastOfType) {
+          mHasStructuralSelectors = true;
         }
       }
     }
@@ -2675,6 +2691,9 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
                                             nsIAtom* aAttribute,
                                             const nsAttrValue* aNewClasses,
                                             bool aIsTextChange,
+                                            nsIContent* aChangedContent,
+                                            bool aFollowingSiblings,
+                                            bool aIsRemoval,
                                             nsRestyleHint& aOutHint,
                                             uint8_t& aOutDirections) const
 {
@@ -2728,6 +2747,78 @@ RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
   if (!aAttribute && aStateMask.IsEmpty()) {
     if (aIsTextChange && !mHasEmptySelectors) {
       return false;
+    }
+    if (aChangedContent && !aIsRemoval && !mHasEmptySelectors &&
+        !mHasStructuralSelectors && mHasUniversal.IsEmpty()) {
+      static const uint32_t kMaxNodes = 64;
+      uint32_t visited = 0;
+      AutoTArray<nsIContent*, 32> stack;
+      if (aFollowingSiblings) {
+        for (nsIContent* sib = aChangedContent; sib;
+             sib = sib->GetNextSibling()) {
+          if (sib->IsElement()) {
+            stack.AppendElement(sib);
+            if (++visited > kMaxNodes) {
+              break;
+            }
+          }
+        }
+      } else if (aChangedContent->IsElement()) {
+        stack.AppendElement(aChangedContent);
+        visited = 1;
+      }
+      if (visited <= kMaxNodes) {
+        while (!stack.IsEmpty()) {
+          nsIContent* cur = stack.LastElement();
+          stack.RemoveElementAt(stack.Length() - 1);
+          Element* curElem = cur->AsElement();
+          AccumulateHasEntries(mHasByTag.Get(curElem->NodeInfo()->NameAtom()),
+                               curElem, caseSensitive, false, EventStates(),
+                               aOutHint, aOutDirections, matched);
+          if (curElem->HasID()) {
+            if (nsIAtom* id = curElem->GetID()) {
+              AccumulateHasEntries(mHasByID.Get(id), curElem, caseSensitive,
+                                   false, EventStates(), aOutHint,
+                                   aOutDirections, matched);
+            }
+          }
+          if (curElem->MayHaveClass()) {
+            if (const nsAttrValue* classes = curElem->GetClasses()) {
+              for (uint32_t i = 0; i < classes->GetAtomCount(); ++i) {
+                AccumulateHasEntries(mHasByClass.Get(classes->AtomAt(i)),
+                                     curElem, caseSensitive, false,
+                                     EventStates(), aOutHint, aOutDirections,
+                                     matched);
+              }
+            }
+          }
+          uint32_t attrCount = curElem->GetAttrCount();
+          for (uint32_t i = 0; i < attrCount; ++i) {
+            const nsAttrName* attrName = curElem->GetAttrNameAt(i);
+            if (attrName) {
+              AccumulateHasEntries(mHasByAttr.Get(attrName->LocalName()),
+                                   curElem, caseSensitive, false,
+                                   EventStates(), aOutHint, aOutDirections,
+                                   matched);
+            }
+          }
+          for (nsIContent* child = curElem->GetFirstChild(); child;
+               child = child->GetNextSibling()) {
+            if (child->IsElement()) {
+              stack.AppendElement(child);
+              if (++visited > kMaxNodes) {
+                break;
+              }
+            }
+          }
+          if (visited > kMaxNodes) {
+            break;
+          }
+        }
+        if (visited <= kMaxNodes) {
+          return matched;
+        }
+      }
     }
     // Structural DOM or text change: match all keyed entries conservatively
     // since inserted/removed subtrees can contain any class, id, tag, or attr.

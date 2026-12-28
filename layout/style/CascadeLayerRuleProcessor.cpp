@@ -212,6 +212,9 @@ CascadeLayerRuleProcessor::HasDependentStyleForChange(
   nsIAtom* aAttribute,
   const nsAttrValue* aNewClasses,
   bool aIsTextChange,
+  nsIContent* aChangedContent,
+  bool aFollowingSiblings,
+  bool aIsRemoval,
   nsRestyleHint& aOutHint,
   uint8_t& aOutDirections)
 {
@@ -220,6 +223,9 @@ CascadeLayerRuleProcessor::HasDependentStyleForChange(
   }
   return mCascade->HasDependentStyleForChange(aNode, aStateMask, aAttribute,
                                               aNewClasses, aIsTextChange,
+                                              aChangedContent,
+                                              aFollowingSiblings,
+                                              aIsRemoval,
                                               aOutHint, aOutDirections);
 }
 

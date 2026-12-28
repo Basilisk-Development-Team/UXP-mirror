@@ -2532,6 +2532,9 @@ nsStyleSet::HasDependentStyleForHasChange(nsINode* aNode,
                                           nsIAtom* aAttribute,
                                           const nsAttrValue* aNewClasses,
                                           bool aIsTextChange,
+                                          nsIContent* aChangedContent,
+                                          bool aFollowingSiblings,
+                                          bool aIsRemoval,
                                           nsRestyleHint& aOutHint,
                                           uint8_t& aOutDirections)
 {
@@ -2543,8 +2546,9 @@ nsStyleSet::HasDependentStyleForHasChange(nsINode* aNode,
     }
     if (processor->HasDependentStyleForChange(presContext, aNode, aStateMask,
                                               aAttribute, aNewClasses,
-                                              aIsTextChange, aOutHint,
-                                              aOutDirections)) {
+                                              aIsTextChange, aChangedContent,
+                                              aFollowingSiblings, aIsRemoval,
+                                              aOutHint, aOutDirections)) {
       matched = true;
     }
   }
@@ -2557,8 +2561,9 @@ nsStyleSet::HasDependentStyleForHasChange(nsINode* aNode,
       if (nsCSSRuleProcessor* proc = sr->EnsureRuleProcessor()) {
         if (proc->HasDependentStyleForChange(presContext, aNode, aStateMask,
                                              aAttribute, aNewClasses,
-                                             aIsTextChange, aOutHint,
-                                             aOutDirections)) {
+                                             aIsTextChange, aChangedContent,
+                                             aFollowingSiblings, aIsRemoval,
+                                             aOutHint, aOutDirections)) {
           matched = true;
         }
       }

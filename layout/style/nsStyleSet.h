@@ -353,6 +353,9 @@ class nsStyleSet final
                                      nsIAtom* aAttribute,
                                      const nsAttrValue* aNewClasses,
                                      bool aIsTextChange,
+                                     nsIContent* aChangedContent,
+                                     bool aFollowingSiblings,
+                                     bool aIsRemoval,
                                      nsRestyleHint& aOutHint,
                                      uint8_t& aOutDirections);
 

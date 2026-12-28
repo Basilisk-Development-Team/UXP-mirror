@@ -307,6 +307,7 @@ struct RuleCascadeData
   bool mHasSelectors;
   bool mHasSiblingSelectors;
   bool mHasEmptySelectors;
+  bool mHasStructuralSelectors;
   nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
     mHasByClass;
   nsClassHashtable<nsPtrHashKey<nsIAtom>, nsTArray<HasInvalidationEntry>>
@@ -360,6 +361,9 @@ struct RuleCascadeData
                                   nsIAtom* aAttribute,
                                   const nsAttrValue* aNewClasses,
                                   bool aIsTextChange,
+                                  nsIContent* aChangedContent,
+                                  bool aFollowingSiblings,
+                                  bool aIsRemoval,
                                   nsRestyleHint& aOutHint,
                                   uint8_t& aOutDirections) const;
 

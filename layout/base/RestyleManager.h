@@ -325,7 +325,9 @@ public:
                                       bool aCompareClasses = false,
                                       bool aIsTextChange = false,
                                       nsIContent* aChangedContent = nullptr,
-                                      bool aFollowingSiblings = false);
+                                      bool aFollowingSiblings = false,
+                                      bool aIsRemoval = false,
+                                      nsIContent* aRemovedChild = nullptr);
 
   // Process any pending restyles. This should be called after
   // CreateNeededFrames.

@@ -412,7 +412,9 @@ RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
                                               bool aCompareClasses,
                                               bool aIsTextChange,
                                               nsIContent* aChangedContent,
-                                              bool aFollowingSiblings)
+                                              bool aFollowingSiblings,
+                                              bool aIsRemoval,
+                                              nsIContent* aRemovedChild)
 {
   MOZ_ASSERT(!aAttribute || aNode->IsElement());
   if (aNode->IsInNativeAnonymousSubtree()) {
@@ -420,8 +422,11 @@ RestyleManager::RestyleForHasPseudoClassChange(nsINode* aNode,
   }
   nsRestyleHint hint = nsRestyleHint(0);
   uint8_t directions = 0;
+  nsIContent* filterContent = aRemovedChild ? aRemovedChild : aChangedContent;
+  bool filterIsRemoval = aRemovedChild ? false : aIsRemoval;
   if (!StyleSet()->HasDependentStyleForHasChange(
         aNode, aStateMask, aAttribute, aNewClasses, aIsTextChange,
+        filterContent, aFollowingSiblings, filterIsRemoval,
         hint, directions)) {
     return;
   }
@@ -714,7 +719,7 @@ RestyleManager::ContentRemoved(nsINode* aContainer,
   // in O(1) without scanning all children.
   RestyleForHasPseudoClassChange(aContainer, EventStates(), nullptr, nullptr,
                                 false, aOldChild->IsNodeOfType(nsINode::eTEXT),
-                                aFollowingSibling);
+                                aFollowingSibling, false, true, aOldChild);
 
   if (!aContainer->IsElement()) {
     return;

@@ -265,6 +265,9 @@ nsCSSRuleProcessor::HasDependentStyleForChange(
   nsIAtom* aAttribute,
   const nsAttrValue* aNewClasses,
   bool aIsTextChange,
+  nsIContent* aChangedContent,
+  bool aFollowingSiblings,
+  bool aIsRemoval,
   nsRestyleHint& aOutHint,
   uint8_t& aOutDirections)
 {
@@ -274,6 +277,9 @@ nsCSSRuleProcessor::HasDependentStyleForChange(
       if (processor->HasDependentStyleForChange(aPresContext, aNode,
                                                 aStateMask, aAttribute,
                                                 aNewClasses, aIsTextChange,
+                                                aChangedContent,
+                                                aFollowingSiblings,
+                                                aIsRemoval,
                                                 aOutHint, aOutDirections)) {
         matched = true;
       }
