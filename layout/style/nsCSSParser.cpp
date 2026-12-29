@@ -428,6 +428,54 @@ GetCalcLengthTypedArithmeticExponent(const nsCSSValue& aValue,
 }
 
 static bool
+CalcHasPercentUnit(const nsCSSValue& aValue)
+{
+  if (aValue.GetUnit() == eCSSUnit_Percent) {
+    return true;
+  }
+  if (!aValue.IsCalcUnit()) {
+    return false;
+  }
+  const nsCSSValue::Array* array = aValue.GetArrayValue();
+  for (uint32_t i = 0; i < array->Count(); ++i) {
+    if (CalcHasPercentUnit(array->Item(i))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* scale takes <number> | <percentage>.  Lengths are in the mask so that the
+ * calc machinery can resolve them, but they must not be what the expression
+ * ends up being: the result has to be dimensionless.  sign() and friends
+ * contribute no dimension, so only a bare length, or a length that no
+ * percentage carries, is rejected. */
+static bool
+IsValidScaleComponent(const nsCSSValue& aValue)
+{
+  switch (aValue.GetUnit()) {
+    case eCSSUnit_Number:
+    case eCSSUnit_Percent:
+      return true;
+    default:
+      break;
+  }
+
+  if (!aValue.IsCalcUnit()) {
+    return false;
+  }
+
+  int32_t exponent;
+  if (!GetCalcLengthTypedArithmeticExponent(aValue, exponent)) {
+    return false;
+  }
+  if (exponent == 0) {
+    return true;
+  }
+  return exponent == 1 && CalcHasPercentUnit(aValue);
+}
+
+static bool
 NormalizeCalcForVariant(nsCSSValue& aValue,
                         uint32_t aPropertyVariantMask,
                         uint32_t aResultVariantMask,
@@ -440,6 +488,17 @@ NormalizeCalcForVariant(nsCSSValue& aValue,
   if (aResultVariantMask == VARIANT_NUMBER) {
     ReduceNumberCalcOps ops;
     float value = mozilla::css::ComputeCalc(aValue, ops);
+
+    // A calc() that reduced to a bare number in an angle position is the
+    // unitless-zero form, which the angle variants already accept for a bare
+    // token.  Give it an angular unit so the code that reads the computed
+    // value through GetAngleValueInRadians() sees an angle rather than a
+    // number it has no case for.
+    if ((aPropertyVariantMask & VARIANT_ANGLE) &&
+        !(aPropertyVariantMask & VARIANT_NUMBER)) {
+      aValue.SetFloatValue(value, eCSSUnit_Degree);
+      return true;
+    }
 
     if (aPropertyVariantMask & VARIANT_INTEGER) {
       int32_t intValue;
@@ -14811,17 +14870,24 @@ CSSParserImpl::ParsePropertyByFunction(nsCSSPropertyID aPropID)
     return ParseRotate(eCSSProperty_rotate);
   }
   case eCSSProperty_scale: {
+      // VARIANT_CALC is the authorising bit: without it ParseVariant never
+      // enters the calc path and every calc() token is rejected outright,
+      // regardless of the base types allowed. VARIANT_LENGTH is what keeps
+      // typed length/percentage arithmetic inside calc() instead of letting
+      // it fold down to a bare number.
+      static const int32_t kScaleComponentMask =
+          VARIANT_NUMBER | VARIANT_PERCENT | VARIANT_LENGTH | VARIANT_CALC;
     static const uint32_t kScaleMask[] = {
-      VARIANT_NUMBER | VARIANT_PERCENT,
-      VARIANT_NUMBER | VARIANT_PERCENT,
-      VARIANT_NUMBER
+      kScaleComponentMask,
+      kScaleComponentMask,
+      kScaleComponentMask
     };
     return ParseIndividualTransform(eCSSKeyword_scale, eCSSKeyword_scale3d,
                                     kScaleMask, 1U, 3U, eCSSProperty_scale);
   }
   case eCSSProperty_translate: {
     static const uint32_t kTranslateMask[] = {
-      VARIANT_LPCALC, VARIANT_LPCALC, VARIANT_LENGTH
+      VARIANT_LPCALC, VARIANT_LPCALC, VARIANT_LCALC
     };
     return ParseIndividualTransform(eCSSKeyword_translate,
                                     eCSSKeyword_translate3d,
@@ -16919,9 +16985,12 @@ CSSParserImpl::ParseCalcMultiplicativeExpression(nsCSSValue& aValue,
                !(variantMask & ~int32_t(VARIANT_NUMBER)),
                "ParseCalcTerm did not set variantMask appropriately");
 
-    if (variantMask & VARIANT_NUMBER) {
+    if ((variantMask & VARIANT_NUMBER) &&
+        storage->GetUnit() != eCSSUnit_Calc_Sign) {
       // Simplify the value immediately so we can check for division by
-      // zero.
+      // zero.  sign() is exempt: over a length expression it has no value
+      // until the lengths resolve, and ReduceNumberCalcOps would read each
+      // length as its raw float and collapse the term to 0.
       ReduceNumberCalcOps ops;
       float number = mozilla::css::ComputeCalc(*storage, ops);
       if (number == 0.0 && afterDivision)
@@ -20132,9 +20201,12 @@ CSSParserImpl::ParseIndividualTransform(nsCSSKeyword aFunction,
     return false;
   }
   bool isFunction = mToken.mType == eCSSToken_Function;
+  // calc() and the math functions are component values, not transform
+  // functions, so they belong to the loop below.
+  bool isCalc = isFunction && IsCalcFunctionToken(mToken);
   UngetToken();
 
-  if (isFunction) {
+  if (isFunction && !isCalc) {
     nsCSSValueSharedList* fnList = new nsCSSValueSharedList;
     value.SetSharedListValue(fnList);
     fnList->mHead = new nsCSSValueList;
@@ -20158,6 +20230,10 @@ CSSParserImpl::ParseIndividualTransform(nsCSSKeyword aFunction,
       nsCSSValue item;
       if (ParseVariant(item, aVariantMask[index], nullptr) !=
           CSSParseResult::Ok) {
+        return false;
+      }
+      // A bare length, or a calc() that ends up one, is not a scale factor.
+      if (aProp == eCSSProperty_scale && !IsValidScaleComponent(item)) {
         return false;
       }
       args.AppendElement(item);
@@ -20195,9 +20271,12 @@ CSSParserImpl::ParseRotate(nsCSSPropertyID aProp)
     return false;
   }
   bool isFunction = mToken.mType == eCSSToken_Function;
+  // calc() and the math functions are an angle, not a transform function,
+  // so they belong to the value parsing below.
+  bool isCalc = isFunction && IsCalcFunctionToken(mToken);
   UngetToken();
 
-  if (isFunction) {
+  if (isFunction && !isCalc) {
     nsCSSValueSharedList* fnList = new nsCSSValueSharedList;
     value.SetSharedListValue(fnList);
     fnList->mHead = new nsCSSValueList;
@@ -20304,11 +20383,50 @@ CSSParserImpl::ParseRotate(nsCSSPropertyID aProp)
     UngetToken();
     nsCSSValue angle;
     if (ParseVariant(angle, VARIANT_ANGLE_OR_ZERO, nullptr) !=
-          CSSParseResult::Ok ||
-        !CheckEndProperty()) {
+          CSSParseResult::Ok) {
       return false;
     }
     args.AppendElement(angle);
+
+    if (!CheckEndProperty()) {
+      // The axis may follow the angle, but the function array needs it first.
+      nsCSSValue axisValues[3];
+      if (!GetToken(true)) {
+        return false;
+      }
+      if (mToken.mType == eCSSToken_Ident) {
+        int32_t a;
+        if (mToken.mIdent.LowerCaseEqualsLiteral("x")) {
+          a = 0;
+        } else if (mToken.mIdent.LowerCaseEqualsLiteral("y")) {
+          a = 1;
+        } else if (mToken.mIdent.LowerCaseEqualsLiteral("z")) {
+          a = 2;
+        } else {
+          return false;
+        }
+        for (int32_t i = 0; i < 3; ++i) {
+          axisValues[i].SetFloatValue(i == a ? 1.0f : 0.0f, eCSSUnit_Number);
+        }
+      } else {
+        UngetToken();
+        for (int32_t i = 0; i < 3; ++i) {
+          if (ParseVariant(axisValues[i], VARIANT_NUMBER, nullptr) !=
+              CSSParseResult::Ok) {
+            return false;
+          }
+        }
+      }
+      if (!CheckEndProperty()) {
+        return false;
+      }
+      args.Clear();
+      for (int32_t i = 0; i < 3; ++i) {
+        args.AppendElement(axisValues[i]);
+      }
+      args.AppendElement(angle);
+      keyword = eCSSKeyword_rotate3d;
+    }
   }
 
   nsCSSValueSharedList* list = new nsCSSValueSharedList;

@@ -485,7 +485,9 @@ private:
   already_AddRefed<CSSValue> DoGetRotate();
   already_AddRefed<CSSValue> DoGetScale();
   already_AddRefed<CSSValue> DoGetTranslate();
-  already_AddRefed<CSSValue> DoGetIndividualTransform(const nsCSSValueSharedList* aList);
+  already_AddRefed<CSSValue> DoGetIndividualTransform(
+                                 nsCSSPropertyID aProp,
+                                 const nsCSSValueSharedList* aList);
   already_AddRefed<CSSValue> DoGetTransformBox();
   already_AddRefed<CSSValue> DoGetTransformOrigin();
   already_AddRefed<CSSValue> DoGetPerspective();

@@ -12,6 +12,7 @@
 #include "nsLayoutUtils.h"
 #include "nsPresContext.h"
 #include "nsRuleNode.h"
+#include "CSSCalc.h"
 #include "nsSVGUtils.h"
 #include "nsCSSKeywords.h"
 #include "mozilla/StyleAnimationValue.h"
@@ -404,6 +405,58 @@ ProcessTranslate3D(Matrix4x4& aMatrix,
   aMatrix.PreTranslate(temp);
 }
 
+/* Resolves one component of a scale.  A percentage is already stored as a
+ * plain factor and a bare number is its own factor, so only a calc needs
+ * work: its lengths are resolved to pixels against the style context, which
+ * is what makes sign() and friends meaningful, while its percentages stay
+ * factors like a bare one. */
+struct ScaleCalcOps : public mozilla::css::BasicFloatCalcOps,
+                      public mozilla::css::CSSValueInputCalcOps
+{
+  ScaleCalcOps(nsStyleContext* aContext, nsPresContext* aPresContext,
+               RuleNodeCacheConditions& aConditions)
+    : mContext(aContext), mPresContext(aPresContext), mConditions(aConditions)
+  {
+  }
+
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    return mozilla::css::ComputeCalc(aValue, *this);
+  }
+
+  float ComputeLeafValue(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    if (aValue.GetUnit() == eCSSUnit_Percent) {
+      return aValue.GetPercentValue();
+    }
+    MOZ_ASSERT(aValue.IsLengthUnit(), "unexpected unit in a scale calc");
+    return NSAppUnitsToFloatPixels(
+      nsRuleNode::CalcLength(aValue, mContext, mPresContext, mConditions),
+      nsPresContext::AppUnitsPerCSSPixel());
+  }
+
+private:
+  nsStyleContext* mContext;
+  nsPresContext* mPresContext;
+  RuleNodeCacheConditions& mConditions;
+};
+
+static float
+ScaleComponentValue(const nsCSSValue& aValue,
+                    nsStyleContext* aContext,
+                    nsPresContext* aPresContext,
+                    RuleNodeCacheConditions& aConditions)
+{
+  if (!aValue.IsCalcUnit()) {
+    return aValue.GetFloatValue();
+  }
+  ScaleCalcOps ops(aContext, aPresContext, aConditions);
+  return mozilla::css::ComputeCalc(aValue, ops);
+}
+
 /* Helper function to set up a scale matrix. */
 static void
 ProcessScaleHelper(Matrix4x4& aMatrix,
@@ -416,40 +469,61 @@ ProcessScaleHelper(Matrix4x4& aMatrix,
 
 /* Process a scalex function. */
 static void
-ProcessScaleX(Matrix4x4& aMatrix, const nsCSSValue::Array* aData)
+ProcessScaleX(Matrix4x4& aMatrix, const nsCSSValue::Array* aData,
+              nsStyleContext* aContext, nsPresContext* aPresContext,
+              RuleNodeCacheConditions& aConditions)
 {
   NS_PRECONDITION(aData->Count() == 2, "Bad array!");
-  ProcessScaleHelper(aMatrix, aData->Item(1).GetFloatValue(), 1.0f, 1.0f);
+  ProcessScaleHelper(aMatrix,
+                     ScaleComponentValue(aData->Item(1), aContext,
+                                         aPresContext, aConditions),
+                     1.0f, 1.0f);
 }
 
 /* Process a scaley function. */
 static void
-ProcessScaleY(Matrix4x4& aMatrix, const nsCSSValue::Array* aData)
+ProcessScaleY(Matrix4x4& aMatrix, const nsCSSValue::Array* aData,
+              nsStyleContext* aContext, nsPresContext* aPresContext,
+              RuleNodeCacheConditions& aConditions)
 {
   NS_PRECONDITION(aData->Count() == 2, "Bad array!");
-  ProcessScaleHelper(aMatrix, 1.0f, aData->Item(1).GetFloatValue(), 1.0f);
+  ProcessScaleHelper(aMatrix, 1.0f,
+                     ScaleComponentValue(aData->Item(1), aContext,
+                                         aPresContext, aConditions),
+                     1.0f);
 }
 
 static void
-ProcessScaleZ(Matrix4x4& aMatrix, const nsCSSValue::Array* aData)
+ProcessScaleZ(Matrix4x4& aMatrix, const nsCSSValue::Array* aData,
+              nsStyleContext* aContext, nsPresContext* aPresContext,
+              RuleNodeCacheConditions& aConditions)
 {
   NS_PRECONDITION(aData->Count() == 2, "Bad array!");
-  ProcessScaleHelper(aMatrix, 1.0f, 1.0f, aData->Item(1).GetFloatValue());
+  ProcessScaleHelper(aMatrix, 1.0f, 1.0f,
+                     ScaleComponentValue(aData->Item(1), aContext,
+                                         aPresContext, aConditions));
 }
 
 static void
-ProcessScale3D(Matrix4x4& aMatrix, const nsCSSValue::Array* aData)
+ProcessScale3D(Matrix4x4& aMatrix, const nsCSSValue::Array* aData,
+               nsStyleContext* aContext, nsPresContext* aPresContext,
+               RuleNodeCacheConditions& aConditions)
 {
   NS_PRECONDITION(aData->Count() == 4, "Bad array!");
   ProcessScaleHelper(aMatrix,
-                     aData->Item(1).GetFloatValue(),
-                     aData->Item(2).GetFloatValue(),
-                     aData->Item(3).GetFloatValue());
+                     ScaleComponentValue(aData->Item(1), aContext,
+                                         aPresContext, aConditions),
+                     ScaleComponentValue(aData->Item(2), aContext,
+                                         aPresContext, aConditions),
+                     ScaleComponentValue(aData->Item(3), aContext,
+                                         aPresContext, aConditions));
 }
 
 /* Process a scale function. */
 static void
-ProcessScale(Matrix4x4& aMatrix, const nsCSSValue::Array* aData)
+ProcessScale(Matrix4x4& aMatrix, const nsCSSValue::Array* aData,
+             nsStyleContext* aContext, nsPresContext* aPresContext,
+             RuleNodeCacheConditions& aConditions)
 {
   NS_PRECONDITION(aData->Count() == 2 || aData->Count() == 3, "Bad array!");
   /* We either have one element or two.  If we have one, it's for both X and Y.
@@ -460,8 +534,10 @@ ProcessScale(Matrix4x4& aMatrix, const nsCSSValue::Array* aData)
                               aData->Item(2));
 
   ProcessScaleHelper(aMatrix,
-                     scaleX.GetFloatValue(),
-                     scaleY.GetFloatValue(),
+                     ScaleComponentValue(scaleX, aContext, aPresContext,
+                                         aConditions),
+                     ScaleComponentValue(scaleY, aContext, aPresContext,
+                                         aConditions),
                      1.0f);
 }
 
@@ -604,21 +680,21 @@ MatrixForTransformFunction(Matrix4x4& aMatrix,
                        aConditions, aRefBox);
     break;
   case eCSSKeyword_scalex:
-    ProcessScaleX(aMatrix, aData);
+    ProcessScaleX(aMatrix, aData, aContext, aPresContext, aConditions);
     break;
   case eCSSKeyword_scaley:
-    ProcessScaleY(aMatrix, aData);
+    ProcessScaleY(aMatrix, aData, aContext, aPresContext, aConditions);
     break;
   case eCSSKeyword_scalez:
     *aContains3dTransform = true;
-    ProcessScaleZ(aMatrix, aData);
+    ProcessScaleZ(aMatrix, aData, aContext, aPresContext, aConditions);
     break;
   case eCSSKeyword_scale:
-    ProcessScale(aMatrix, aData);
+    ProcessScale(aMatrix, aData, aContext, aPresContext, aConditions);
     break;
   case eCSSKeyword_scale3d:
     *aContains3dTransform = true;
-    ProcessScale3D(aMatrix, aData);
+    ProcessScale3D(aMatrix, aData, aContext, aPresContext, aConditions);
     break;
   case eCSSKeyword_skewx:
     ProcessSkewX(aMatrix, aData);

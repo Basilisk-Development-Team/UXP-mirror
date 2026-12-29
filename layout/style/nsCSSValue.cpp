@@ -1141,6 +1141,8 @@ struct CSSValueLengthPercentCalcAccumulator {
   AutoTArray<CSSValueCalcLengthTerm, 8> mLengths;
   float mPercent = 0.0f;
   bool mSawPercent = false;
+  float mNumber = 0.0f;
+  bool mSawNumber = false;
 
   void AddLength(nsCSSUnit aUnit, float aValue)
   {
@@ -1222,6 +1224,13 @@ AccumulateCalcLengthPercentTerms(
         factorValue = &array->Item(0);
       }
 
+      // A sign() factor is not resolved yet, and evaluating it here would
+      // read its lengths as raw floats.  Bail so the whole calc is written
+      // out as authored.
+      if (factorValue->GetUnit() == eCSSUnit_Calc_Sign) {
+        return false;
+      }
+
       float factor;
       if (!ComputeCalcNumberValue(*factorValue, factor)) {
         return false;
@@ -1236,6 +1245,17 @@ AccumulateCalcLengthPercentTerms(
     case eCSSUnit_Percent:
       aAccumulator.mSawPercent = true;
       aAccumulator.mPercent += aScale * aValue.GetPercentValue();
+      return true;
+
+    case eCSSUnit_Calc_Sign:
+      // As above, for a sign() in the value position rather than the factor.
+      return false;
+
+    case eCSSUnit_Number:
+      // A product of two plain numbers is always evaluable, so calc(2 * 1)
+      // normalizes to calc(2).
+      aAccumulator.mSawNumber = true;
+      aAccumulator.mNumber += aScale * aValue.GetFloatValue();
       return true;
 
     default:
@@ -1279,6 +1299,12 @@ AppendNormalizedLengthPercentCalcToString(
   }
 
   AutoTArray<CSSValueCalcLengthTerm, 9> serializedTerms;
+  if (accumulator.mSawNumber) {
+    CSSValueCalcLengthTerm& term = *serializedTerms.AppendElement();
+    term.mUnit = eCSSUnit_Number;
+    term.mValue = accumulator.mNumber;
+  }
+
   if (!IsNearlyZero(accumulator.mPercent) || accumulator.mSawPercent) {
     CSSValueCalcLengthTerm& term = *serializedTerms.AppendElement();
     term.mUnit = eCSSUnit_Percent;
@@ -1593,6 +1619,144 @@ nsCSSValue::AppendAlignJustifyValueToString(int32_t aValue, nsAString& aResult)
   }
 }
 
+static bool
+IsZeroLengthValue(const nsCSSValue& aValue)
+{
+  return aValue.IsLengthUnit() && aValue.GetFloatValue() == 0.0f;
+}
+
+static bool
+ScaleComponentValue(const nsCSSValue& aValue, float& aResult)
+{
+  if (aValue.GetUnit() == eCSSUnit_Percent) {
+    aResult = aValue.GetPercentValue();
+    return true;
+  }
+  if (aValue.GetUnit() == eCSSUnit_Number) {
+    aResult = aValue.GetFloatValue();
+    return true;
+  }
+  return false;
+}
+
+// Serializes the value of an individual transform property. The parser stores
+// these as one synthesised transform function, but css-transforms-2 §5.1 wants
+// the bare, space-separated form with the trailing default components dropped.
+static void
+AppendIndividualTransformToString(nsCSSPropertyID aProperty,
+                                  const nsCSSValue::Array* aArray,
+                                  nsAString& aResult,
+                                  nsCSSValue::Serialization aSerialization)
+{
+  const uint32_t count = aArray->Count();
+  MOZ_ASSERT(count >= 2, "individual transform with no components");
+
+  if (aProperty == eCSSProperty_translate) {
+    // A trailing zero z goes, then a trailing zero y — but only when they are
+    // lengths. A zero percentage is not the 0px default, so "100px 0%" keeps
+    // its second value.
+    uint32_t length = count - 1;
+    if (length == 3 && IsZeroLengthValue(aArray->Item(3))) {
+      --length;
+    }
+    if (length == 2 && IsZeroLengthValue(aArray->Item(2))) {
+      --length;
+    }
+    for (uint32_t i = 1; i <= length; ++i) {
+      if (i > 1) {
+        aResult.Append(' ');
+      }
+      aArray->Item(i).AppendToString(aProperty, aResult, aSerialization);
+    }
+    return;
+  }
+
+  if (aProperty == eCSSProperty_scale) {
+    // The third value defaults to 1 and the second to the first; each is
+    // dropped while it holds the default. Percentages serialize as numbers.
+    uint32_t length = count - 1;
+    float first, second, third;
+    if (length == 3 && ScaleComponentValue(aArray->Item(3), third) &&
+        third == 1.0f) {
+      --length;
+    }
+    if (length == 2 && ScaleComponentValue(aArray->Item(1), first) &&
+        ScaleComponentValue(aArray->Item(2), second) && first == second) {
+      --length;
+    }
+    for (uint32_t i = 1; i <= length; ++i) {
+      if (i > 1) {
+        aResult.Append(' ');
+      }
+      const nsCSSValue& value = aArray->Item(i);
+      if (value.GetUnit() == eCSSUnit_Percent) {
+        AppendSerializedCSSFloat(value.GetPercentValue(), aResult);
+      } else {
+        value.AppendToString(aProperty, aResult, aSerialization);
+      }
+    }
+    return;
+  }
+
+  MOZ_ASSERT(aProperty == eCSSProperty_rotate, "unexpected property");
+  if (count == 2) {
+    aArray->Item(1).AppendToString(aProperty, aResult, aSerialization);
+    return;
+  }
+
+  MOZ_ASSERT(count == 5, "rotate3d() needs an axis and an angle");
+  const nsCSSValue& x = aArray->Item(1);
+  const nsCSSValue& y = aArray->Item(2);
+  const nsCSSValue& z = aArray->Item(3);
+  const nsCSSValue& angle = aArray->Item(4);
+
+  // Only the axis direction matters, not its magnitude, so a single non-zero
+  // component is axis-aligned whatever its value. A negative direction is the
+  // same rotation as a negated angle about the mirrored axis.
+  const nsCSSValue* components[3] = { &x, &y, &z };
+  int32_t nonzeroCount = 0;
+  int32_t axisIndex = -1;
+  for (int32_t i = 0; i < 3; ++i) {
+    if (components[i]->GetFloatValue() != 0.0f) {
+      ++nonzeroCount;
+      axisIndex = i;
+    }
+  }
+
+  if (nonzeroCount == 1) {
+    if (axisIndex != 2) {
+      aResult.Append(axisIndex == 0 ? 'x' : 'y');
+      aResult.Append(' ');
+    }
+    if (components[axisIndex]->GetFloatValue() >= 0.0f) {
+      angle.AppendToString(aProperty, aResult, aSerialization);
+      return;
+    }
+    if (angle.IsCalcUnit()) {
+      // A calc angle has no float to negate, so multiply it by -1 instead.
+      nsCSSValue::Array* product = nsCSSValue::Array::Create(2);
+      product->Item(0).SetFloatValue(-1.0f, eCSSUnit_Number);
+      product->Item(1) = angle;
+      nsCSSValue negated;
+      negated.SetArrayValue(product, eCSSUnit_Calc_Times_L);
+      negated.AppendToString(aProperty, aResult, aSerialization);
+    } else {
+      nsCSSValue negated(-angle.GetFloatValue(), angle.GetUnit());
+      negated.AppendToString(aProperty, aResult, aSerialization);
+    }
+    return;
+  }
+
+  // A general axis, or a degenerate zero axis, is spelled out.
+  x.AppendToString(aProperty, aResult, aSerialization);
+  aResult.Append(' ');
+  y.AppendToString(aProperty, aResult, aSerialization);
+  aResult.Append(' ');
+  z.AppendToString(aProperty, aResult, aSerialization);
+  aResult.Append(' ');
+  angle.AppendToString(aProperty, aResult, aSerialization);
+}
+
 void
 nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
                            Serialization aSerialization) const
@@ -1718,6 +1882,16 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
                  aProperty == eCSSProperty_grid_template_rows ||
                  aProperty == eCSSProperty_grid_auto_columns ||
                  aProperty == eCSSProperty_grid_auto_rows);
+      return;
+    }
+
+    // Individual transform properties hold a synthesised transform function
+    // but serialize as bare components (css-transforms-2 §5.1).
+    if (aProperty == eCSSProperty_translate ||
+        aProperty == eCSSProperty_rotate ||
+        aProperty == eCSSProperty_scale) {
+      AppendIndividualTransformToString(aProperty, array, aResult,
+                                        aSerialization);
       return;
     }
 
