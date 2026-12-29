@@ -10,6 +10,8 @@
 #include "nsContentPolicyUtils.h"
 #include "nsContentUtils.h"
 #include "nsCSPContext.h"
+#include "nsIURIWithPrincipal.h"
+#include "nsSimpleURI.h"
 #include "nsCSPParser.h"
 #include "nsCSPService.h"
 #include "nsError.h"
@@ -1742,8 +1744,23 @@ nsCSPContext::Read(nsIObjectInputStream* aStream)
 NS_IMETHODIMP
 nsCSPContext::Write(nsIObjectOutputStream* aStream)
 {
+  // Avoid circular serialization when mSelfURI holds a principal
+  // (e.g., blob: nsHostObjectURI -> mPrincipal -> mCSP -> mSelfURI).
+  // See UXP Issue #2858.
+  nsCOMPtr<nsIURI> selfURI = mSelfURI;
+  nsCOMPtr<nsIURIWithPrincipal> uriWithPrincipal = do_QueryInterface(mSelfURI);
+  if (uriWithPrincipal) {
+    nsAutoCString spec;
+    if (NS_SUCCEEDED(mSelfURI->GetSpec(spec))) {
+      RefPtr<mozilla::net::nsSimpleURI> simpleURI = new mozilla::net::nsSimpleURI();
+      if (NS_SUCCEEDED(simpleURI->SetSpec(spec))) {
+        selfURI = simpleURI;
+      }
+    }
+  }
+
   nsresult rv = NS_WriteOptionalCompoundObject(aStream,
-                                               mSelfURI,
+                                               selfURI,
                                                NS_GET_IID(nsIURI),
                                                true);
   NS_ENSURE_SUCCESS(rv, rv);
