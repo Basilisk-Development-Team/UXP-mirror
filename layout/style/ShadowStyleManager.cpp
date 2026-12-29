@@ -8,6 +8,7 @@
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/ShadowRoot.h"
 #include "nsCSSRuleProcessor.h"
+#include "nsContentUtils.h"
 #include "nsIContent.h"
 #include "nsRuleProcessorData.h"
 #include "nsStyleSet.h"
@@ -148,7 +149,8 @@ void
 ShadowStyleManager::WalkAllHostRules(nsIStyleRuleProcessor::EnumFunc aFunc,
                                      ElementDependentRuleProcessorData* aData)
 {
-  if (mShadowRoots.IsEmpty()) {
+  if (mShadowRoots.IsEmpty() ||
+      (!aData->mElement->HasChildren() && !aData->mElement->GetShadowRoot())) {
     return;
   }
   bool oldOnlyMatchHostPseudo = aData->mTreeMatchContext.mOnlyMatchHostPseudo;
@@ -157,8 +159,14 @@ ShadowStyleManager::WalkAllHostRules(nsIStyleRuleProcessor::EnumFunc aFunc,
 
   for (auto iter = mShadowRoots.Iter(); !iter.Done(); iter.Next()) {
     ShadowRoot* shadowRoot = iter.Get()->GetKey();
+    dom::Element* host = shadowRoot->GetHost();
+    if (!host ||
+        !nsContentUtils::ContentIsShadowIncludingDescendantOf(
+           host, aData->mElement)) {
+      continue;
+    }
     if (nsCSSRuleProcessor* ruleProc = shadowRoot->EnsureRuleProcessor()) {
-      aData->mTreeMatchContext.mScopedRoot = shadowRoot->GetHost();
+      aData->mTreeMatchContext.mScopedRoot = host;
       WalkRuleProcessors(ruleProc, aFunc, aData);
     }
   }
