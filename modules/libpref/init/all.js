@@ -3994,6 +3994,10 @@ pref("ui.allow_platform_file_picker", true);
 // Allow for using the native GTK file picker. If the application is not run
 // with GTK_USE_PORTAL=1 this pref has no effect.
 pref("widget.allow-gtk-native-file-chooser", false);
+// 0: GTK picker; 1: enable portal; 2: automatic (currently enables portal).
+// Both enabled and automatic modes fall back to GTK when unavailable.
+// Cancellation never triggers a fallback dialog.
+pref("widget.use-xdg-desktop-portal.file-picker", 2);
 #endif
 
 pref("helpers.global_mime_types_file", "/etc/mime.types");

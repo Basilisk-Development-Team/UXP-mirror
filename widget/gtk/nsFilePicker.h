@@ -7,6 +7,9 @@
 #define nsFilePicker_h__
 
 #include <gtk/gtk.h>
+#ifdef MOZ_ENABLE_DBUS
+#include "PortalFileChooser.h"
+#endif
 
 #include "nsBaseFilePicker.h"
 #include "nsString.h"
@@ -47,6 +50,16 @@ public:
 
 protected:
   virtual ~nsFilePicker();
+
+  nsresult OpenGtk(nsIFilePickerShownCallback* aCallback);
+#ifdef MOZ_ENABLE_DBUS
+  GVariant* PortalFilter(uint32_t aIndex);
+  void OpenPortal(nsIFilePickerShownCallback* aCallback);
+  void PortalDone(PortalFileChooser::Result aResult, GVariant* aValues);
+  std::shared_ptr<PortalFileChooser> mPortal;
+  GtkWidget* mPortalParent = nullptr;
+  gulong mPortalParentDestroy = 0;
+#endif
 
   void ReadValuesFromFileChooser(void *file_chooser);
 
