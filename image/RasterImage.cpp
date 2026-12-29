@@ -336,14 +336,24 @@ RasterImage::LookupFrame(const IntSize& aSize,
 
     Decode(requestedSize, aFlags, aPlaybackType);
 
-    // If we can sync decode, we should already have the frame.
-    if (aFlags & FLAG_SYNC_DECODE) {
+    // A decode that ran on this thread has already left the frame in the cache,
+    // but FLAG_SYNC_DECODE_IF_FAST does not promise that it ran. Look again
+    // either way rather than reporting NOT_READY and forcing a repaint; when
+    // the decode went to the pool the extra lookup simply misses.
+    if (aFlags & (FLAG_SYNC_DECODE | FLAG_SYNC_DECODE_IF_FAST)) {
       result = LookupFrameInternal(requestedSize, aFlags, aPlaybackType);
     }
   }
 
   if (!result) {
     // We still weren't able to get a frame. Give up.
+    return DrawableSurface();
+  }
+
+  // SurfaceCache only evicts on a missing frame, and it drops its lock before
+  // returning, so the frame can still be gone by now. Resolve once and bail
+  // out rather than dereferencing.
+  if (!result.Surface().HasFrame()) {
     return DrawableSurface();
   }
 
@@ -417,7 +427,7 @@ RasterImage::WillDrawOpaqueNow()
                                                    PlaybackType::eStatic));
   MatchType matchType = result.Type();
   if (matchType == MatchType::NOT_FOUND || matchType == MatchType::PENDING ||
-      !result.Surface()->IsFinished()) {
+      !result.Surface().HasFrame() || !result.Surface()->IsFinished()) {
     return false;
   }
 
@@ -1080,11 +1090,20 @@ RasterImage::DecodeForImageElement(bool& aComplete)
   auto result = SurfaceCache::Lookup(ImageKey(this),
     RasterSurfaceKey(mSize, DefaultSurfaceFlags(), playback));
   if (result) {
-    result.Surface().RequestFullDecode(this);
-    if (result.Surface().HasDecodeError()) {
+    DrawableSurface& surface = result.Surface();
+    if (!surface.HasFrame()) {
+      // The cache entry exists but has no frame to hand out: either a decode
+      // is already in flight (placeholder), or the OS released the buffer.
+      // RequestFullDecode() is a no-op on a placeholder and cannot help a
+      // released frame, and IsFullyDecoded() would report true from the
+      // completion flag alone, so answer from the frame, not the entry.
+      return NS_OK;
+    }
+    surface.RequestFullDecode(this);
+    if (surface.HasDecodeError()) {
       return NS_ERROR_FAILURE;
     }
-    aComplete = result.Surface().IsFullyDecoded();
+    aComplete = surface.IsFullyDecoded();
     return NS_OK;
   }
   if (result.Type() == MatchType::NOT_FOUND) {

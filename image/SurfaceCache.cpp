@@ -594,7 +594,7 @@ public:
     }
 
     DrawableSurface drawableSurface = surface->GetDrawableSurface();
-    if (!drawableSurface) {
+    if (!drawableSurface.HasFrame()) {
       // The surface was released by the operating system. Remove the cache
       // entry as well.
       Remove(WrapNotNull(surface), aAutoLock);
@@ -637,7 +637,7 @@ public:
       }
 
       drawableSurface = surface->GetDrawableSurface();
-      if (drawableSurface) {
+      if (drawableSurface.HasFrame()) {
         break;
       }
 

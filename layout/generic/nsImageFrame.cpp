@@ -1560,7 +1560,12 @@ nsDisplayImage::Paint(nsDisplayListBuilder* aBuilder,
 {
   uint32_t flags = imgIContainer::FLAG_NONE;
   if (aBuilder->ShouldSyncDecodeImages()) {
+    // The caller needs the frame to exist before we return, so decode whatever
+    // the cost.
     flags |= imgIContainer::FLAG_SYNC_DECODE;
+  } else if (mImage->GetType() == imgIContainer::TYPE_RASTER) {
+    // Let ImageLib decide whether a decode is cheap enough to run inline.
+    flags |= imgIContainer::FLAG_SYNC_DECODE_IF_FAST;
   }
   if (aBuilder->IsPaintingToWindow()) {
     flags |= imgIContainer::FLAG_HIGH_QUALITY_SCALING;
