@@ -60,6 +60,15 @@ public:
     return mPendingRestyles.Count();
   }
 
+  nsRestyleHint GetRestyleHint(Element* aElement) const {
+    RestyleData* data = nullptr;
+    if (aElement && aElement->HasFlag(RestyleBit()) &&
+        mPendingRestyles.Get(aElement, &data) && data) {
+      return data->mRestyleHint;
+    }
+    return nsRestyleHint(0);
+  }
+
   /**
    * Add a restyle for the given element to the tracker.  Returns true
    * if the element already had eRestyle_LaterSiblings set on it.
