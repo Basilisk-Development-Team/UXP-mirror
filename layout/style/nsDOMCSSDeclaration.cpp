@@ -272,9 +272,26 @@ nsDOMCSSDeclaration::ParsePropertyValue(const nsCSSPropertyID aPropID,
                                         const nsAString& aPropValue,
                                         bool aIsImportant)
 {
-  css::Declaration* olddecl = GetCSSDeclaration(eOperation_Modify);
-  if (!olddecl) {
-    return NS_ERROR_NOT_AVAILABLE;
+  // Peek without firing AttributeWillChange so unchanged property sets do not
+  // queue a MutationRecord. See UXP #1808.
+  css::Declaration* olddecl = GetCSSDeclaration(eOperation_Read);
+  bool hadOldDecl = (olddecl != nullptr);
+  nsAutoString oldValue;
+  bool oldImportant = false;
+  if (hadOldDecl) {
+    olddecl->GetPropertyValueByID(aPropID, oldValue);
+    oldImportant = olddecl->GetPropertyIsImportant(
+      NS_ConvertASCIItoUTF16(nsCSSProps::GetStringValue(aPropID)));
+    if (!oldValue.IsEmpty() && oldValue.Equals(aPropValue) &&
+        oldImportant == aIsImportant) {
+      return NS_OK;
+    }
+  } else {
+    // No inline declaration exists yet, so create one.
+    olddecl = GetCSSDeclaration(eOperation_Modify);
+    if (!olddecl) {
+      return NS_ERROR_NOT_AVAILABLE;
+    }
   }
 
   CSSParsingEnvironment env;
@@ -289,9 +306,11 @@ nsDOMCSSDeclaration::ParsePropertyValue(const nsCSSPropertyID aPropID,
   // between when we mutate the declaration and when we set the new
   // rule (see stack in bug 209575).
   mozAutoDocConditionalContentUpdateBatch autoUpdate(DocToUpdate(), true);
-  RefPtr<css::Declaration> decl = olddecl->EnsureMutable();
+  RefPtr<css::Declaration> decl = hadOldDecl
+    ? olddecl->Clone()
+    : olddecl->EnsureMutable();
 
-  bool changed;
+  bool changed = false;
   nsCSSParser cssParser(env.mCSSLoader);
   cssParser.ParseProperty(aPropID, aPropValue,
                           env.mSheetURI, env.mBaseURI, env.mPrincipal,
@@ -299,6 +318,19 @@ nsDOMCSSDeclaration::ParsePropertyValue(const nsCSSPropertyID aPropID,
   if (!changed) {
     // Parsing failed -- but we don't throw an exception for that.
     return NS_OK;
+  }
+
+  // Compare serialized result against the peeked declaration and only notify
+  // AttributeWillChange via eOperation_Modify if something actually changed.
+  if (hadOldDecl) {
+    nsAutoString newValue;
+    decl->GetPropertyValueByID(aPropID, newValue);
+    if (oldValue.Equals(newValue) && oldImportant == aIsImportant) {
+      return NS_OK;
+    }
+    if (!GetCSSDeclaration(eOperation_Modify)) {
+      return NS_ERROR_NOT_AVAILABLE;
+    }
   }
 
   return SetCSSDeclaration(decl);
@@ -310,6 +342,18 @@ nsDOMCSSDeclaration::ParseCustomPropertyValue(const nsAString& aPropertyName,
                                               bool aIsImportant)
 {
   MOZ_ASSERT(nsCSSProps::IsCustomPropertyName(aPropertyName));
+
+  // Peek without firing AttributeWillChange so unchanged custom property sets
+  // do not queue a MutationRecord. See UXP #1808.
+  if (css::Declaration* peekDecl = GetCSSDeclaration(eOperation_Read)) {
+    nsAutoString oldValue;
+    peekDecl->GetPropertyValue(aPropertyName, oldValue);
+    bool oldImportant = peekDecl->GetPropertyIsImportant(aPropertyName);
+    if (!oldValue.IsEmpty() && oldValue.Equals(aPropValue) &&
+        oldImportant == aIsImportant) {
+      return NS_OK;
+    }
+  }
 
   css::Declaration* olddecl = GetCSSDeclaration(eOperation_Modify);
   if (!olddecl) {
