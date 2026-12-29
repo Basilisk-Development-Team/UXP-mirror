@@ -1223,6 +1223,9 @@ protected:
   nsSelectorParsingStatus ParsePseudoClassWithIdentArg(nsCSSSelector& aSelector,
                                                        CSSPseudoClassType aType);
 
+  nsSelectorParsingStatus ParsePseudoClassWithIdentListArg(nsCSSSelector& aSelector,
+                                                           CSSPseudoClassType aType);
+
   nsSelectorParsingStatus ParsePseudoClassWithNthPairArg(nsCSSSelector& aSelector,
                                                          CSSPseudoClassType aType);
 
@@ -8197,8 +8200,15 @@ CSSParserImpl::ParsePseudoSelector(int32_t&              aDataMask,
         }
 
         if (nsCSSPseudoClasses::HasStringArg(pseudoClassType)) {
-          parsingStatus =
-            ParsePseudoClassWithIdentArg(aSelector, pseudoClassType);
+          if (hybridPseudoElementType == CSSPseudoElementType::part) {
+            // ::part() takes a space-separated ident list; a single ident is
+            // just the one-element case.
+            parsingStatus =
+              ParsePseudoClassWithIdentListArg(aSelector, pseudoClassType);
+          } else {
+            parsingStatus =
+              ParsePseudoClassWithIdentArg(aSelector, pseudoClassType);
+          }
         }
         else if (nsCSSPseudoClasses::HasSelectorListArg(pseudoClassType)) {
           parsingStatus = ParsePseudoClassWithSelectorListArg(aSelector,
@@ -8429,6 +8439,43 @@ CSSParserImpl::ParsePseudoClassWithIdentArg(nsCSSSelector& aSelector,
     return eSelectorParsingStatus_Error; // our caller calls SkipUntil(')')
   }
 
+  return eSelectorParsingStatus_Continue;
+}
+
+CSSParserImpl::nsSelectorParsingStatus
+CSSParserImpl::ParsePseudoClassWithIdentListArg(nsCSSSelector& aSelector,
+                                                CSSPseudoClassType aType)
+{
+  // The idents are stored space-joined in u.mString; the matcher splits on
+  // whitespace and requires every one of them to be present.
+  nsAutoString idents;
+  for (;;) {
+    if (!GetToken(true)) { // premature eof
+      REPORT_UNEXPECTED_EOF(PEPseudoClassArgEOF);
+      return eSelectorParsingStatus_Error;
+    }
+    if (mToken.mType == eCSSToken_Ident) {
+      if (!idents.IsEmpty()) {
+        idents.Append(char16_t(' '));
+      }
+      idents.Append(mToken.mIdent);
+      continue;
+    }
+    if (mToken.mType == eCSSToken_Symbol && mToken.mSymbol == ')') {
+      break; // the ')' is consumed, so no ExpectSymbol below
+    }
+    REPORT_UNEXPECTED_TOKEN(PEPseudoClassArgNotIdent);
+    UngetToken();
+    return eSelectorParsingStatus_Error; // our caller calls SkipUntil(')')
+  }
+
+  if (idents.IsEmpty()) {
+    // ::part() with no argument matches nothing.
+    REPORT_UNEXPECTED_TOKEN(PEPseudoClassArgNotIdent);
+    return eSelectorParsingStatus_Error;
+  }
+
+  aSelector.AddPseudoClass(aType, idents.get());
   return eSelectorParsingStatus_Continue;
 }
 
