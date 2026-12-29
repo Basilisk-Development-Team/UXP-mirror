@@ -194,6 +194,7 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(Navigator)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mMediaDevices)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mTimeManager)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mServiceWorkerContainer)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mClipboard)
 
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mWindow)
 #ifdef MOZ_GAMEPAD
@@ -257,6 +258,7 @@ Navigator::Invalidate()
   }
 
   mServiceWorkerContainer = nullptr;
+  mClipboard = nullptr;
 
 #ifdef MOZ_GAMEPAD
   if (mGamepadServiceTest) {
