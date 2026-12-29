@@ -79,12 +79,15 @@ nsStyledElement::SetInlineStyleDeclaration(css::Declaration* aDeclaration,
     nsContentUtils::HasMutationListeners(this,
                                          NS_EVENT_BITS_MUTATION_ATTRMODIFIED,
                                          this);
+  // Custom Elements need the previous "style" value for
+  // attributeChangedCallback (DOM Standard §4.9).
+  bool hasCustomElementData = aNotify && GetCustomElementData();
 
   // There's no point in comparing the stylerule pointers since we're always
   // getting a new stylerule here. And we can't compare the stringvalues of
   // the old and the new rules since both will point to the same declaration
   // and thus will be the same.
-  if (hasListeners) {
+  if (hasListeners || hasCustomElementData) {
     // save the old attribute so we can set up the mutation event properly
     // XXXbz if the old rule points to the same declaration as the new one,
     // this is getting the new attr value, not the old one....
