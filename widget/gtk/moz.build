@@ -142,6 +142,7 @@ CFLAGS += CONFIG['TK_CFLAGS']
 CXXFLAGS += CONFIG['TK_CFLAGS']
 
 if CONFIG['MOZ_ENABLE_DBUS']:
+    SOURCES += ['nsFilePickerPortal.cpp', 'PortalFileChooser.cpp']
     CXXFLAGS += CONFIG['MOZ_DBUS_CFLAGS']
 
 CXXFLAGS += ['-Wno-error=shadow']

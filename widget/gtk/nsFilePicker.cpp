@@ -7,6 +7,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 #include <gtk/gtk.h>
 
@@ -378,11 +379,25 @@ nsFilePicker::Open(nsIFilePickerShownCallback *aCallback)
   if (mRunning)
     return NS_ERROR_NOT_AVAILABLE;
 
+  mFiles.Clear();
+  mFileURL.Truncate();
+#ifdef MOZ_ENABLE_DBUS
+  if (Preferences::GetInt("widget.use-xdg-desktop-portal.file-picker", 2) != 0) {
+    OpenPortal(aCallback);
+    return NS_OK;
+  }
+#endif
+  return OpenGtk(aCallback);
+}
+
+nsresult
+nsFilePicker::OpenGtk(nsIFilePickerShownCallback* aCallback)
+{
   nsXPIDLCString title;
   title.Adopt(ToNewUTF8String(mTitle));
 
   GtkWindow *parent_widget =
-    GTK_WINDOW(mParentWidget->GetNativeData(NS_NATIVE_SHELLWIDGET));
+    mParentWidget ? GTK_WINDOW(mParentWidget->GetNativeData(NS_NATIVE_SHELLWIDGET)) : nullptr;
 
   GtkFileChooserAction action = GetGtkFileChooserAction(mMode);
 
