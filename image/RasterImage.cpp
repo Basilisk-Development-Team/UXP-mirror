@@ -336,8 +336,11 @@ RasterImage::LookupFrame(const IntSize& aSize,
 
     Decode(requestedSize, aFlags, aPlaybackType);
 
-    // If we can sync decode, we should already have the frame.
-    if (aFlags & FLAG_SYNC_DECODE) {
+    // A decode that ran on this thread has already left the frame in the cache,
+    // but FLAG_SYNC_DECODE_IF_FAST does not promise that it ran. Look again
+    // either way rather than reporting NOT_READY and forcing a repaint; when
+    // the decode went to the pool the extra lookup simply misses.
+    if (aFlags & (FLAG_SYNC_DECODE | FLAG_SYNC_DECODE_IF_FAST)) {
       result = LookupFrameInternal(requestedSize, aFlags, aPlaybackType);
     }
   }
