@@ -2813,6 +2813,19 @@ nsCSSRendering::PaintGradient(nsPresContext* aPresContext,
       MOZ_ASSERT(false, "Unknown stop position type");
     }
 
+    // css-values-4 §10.9.2: a NaN escaping a top-level calc() is censored to
+    // zero, and infinities clamp to the limits of the context. Stop positions
+    // have no finite limit, so clamp infinities far outside [0, 1] and let the
+    // fixups below interpolate against them: that is what clamping "beyond the
+    // end" means for a gradient. Without this a NaN poisons stopOrigin,
+    // stopScale and every raw stop offset, and -infinity makes the negative
+    // stop interpolation fraction Inf/Inf, which is NaN again.
+    if (std::isnan(position)) {
+      position = 0.0;
+    } else if (std::isinf(position)) {
+      position = position > 0.0 ? 1e6 : -1e6;
+    }
+
     if (i > 0) {
       // Prevent decreasing stop positions by advancing this position
       // to the previous stop position, if necessary

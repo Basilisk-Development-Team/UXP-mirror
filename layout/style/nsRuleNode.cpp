@@ -2078,6 +2078,28 @@ static void SetGradientCoord(const nsCSSValue& aValue, nsPresContext* aPresConte
   }
 }
 
+// An angle has no unit of its own inside a calculation, so a calc() angle has
+// to be folded where the leaves can still be read in their own units.
+struct AngleCalcOps : public css::CSSValueInputCalcOps,
+                      public css::BasicFloatCalcOps
+{
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    return ComputeCalc(aValue, *this);
+  }
+
+  float ComputeLeafValue(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    if (aValue.IsAngularUnit()) {
+      return float(aValue.GetAngleValueInRadians() * (180.0 / M_PI));
+    }
+    return 0.0f;
+  }
+};
+
 static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
                         nsStyleContext* aContext, nsStyleGradient& aResult,
                         RuleNodeCacheConditions& aConditions)
@@ -2145,8 +2167,23 @@ static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
 
   // angle
   const nsStyleCoord dummyParentCoord;
-  if (!SetCoord(gradient->mAngle, aResult.mAngle, dummyParentCoord, SETCOORD_ANGLE,
-                aContext, aPresContext, aConditions)) {
+  if (gradient->mAngle.IsCalcUnit()) {
+    // A calc() angle carries no angular unit, so SETCOORD_ANGLE cannot store
+    // it. Fold it to degrees instead; NaN censors to zero, and an infinite
+    // angle cannot be resolved against a turn, so treat it as zero too.
+    AngleCalcOps ops;
+    float degrees = css::ComputeCalc(gradient->mAngle, ops);
+    if (!mozilla::IsFinite(degrees)) {
+      degrees = 0.0f;
+    } else {
+      degrees = std::fmod(degrees, 360.0f);
+      if (degrees < 0.0f) {
+        degrees += 360.0f;
+      }
+    }
+    aResult.mAngle.SetAngleValue(degrees, eStyleUnit_Degree);
+  } else if (!SetCoord(gradient->mAngle, aResult.mAngle, dummyParentCoord,
+                       SETCOORD_ANGLE, aContext, aPresContext, aConditions)) {
     NS_ASSERTION(gradient->mAngle.GetUnit() == eCSSUnit_None,
                  "bad unit for gradient angle");
     aResult.mAngle.SetNoneValue();
