@@ -612,6 +612,7 @@ nsWindow::nsWindow()
   mDestroyCalled        = false;
   mHasTaskbarIconBeenCreated = false;
   mMouseTransparent     = false;
+  mAlwaysOnTop          = false;
   mPickerDisplayCount   = 0;
   mWindowType           = eWindowType_child;
   mBorderStyle          = eBorderStyle_default;
@@ -775,9 +776,14 @@ nsWindow::Create(nsIWidget* aParent,
   }
 
   mIsRTL = aInitData->mRTL;
+  mAlwaysOnTop = aInitData->mAlwaysOnTop;
 
   DWORD style = WindowStyle();
   DWORD extendedStyle = WindowExStyle();
+
+  if (aInitData->mSkipTaskbar) {
+    extendedStyle |= WS_EX_TOOLWINDOW;
+  }
 
   if (mWindowType == eWindowType_popup) {
     if (!aParent) {
@@ -894,6 +900,11 @@ nsWindow::Create(nsIWidget* aParent,
       oldWndProc = (WNDPROC)::SetWindowLongPtrA(scrollableWnd, GWLP_WNDPROC,
                                                 (LONG_PTR)nsWindow::WindowProc);
     ::SetWindowLongPtrW(scrollableWnd, GWLP_USERDATA, (LONG_PTR)oldWndProc);
+  }
+
+  if (mAlwaysOnTop) {
+    ::SetWindowPos(mWnd, HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
 
   SubclassWindow(TRUE);
@@ -1554,7 +1565,7 @@ NS_IMETHODIMP nsWindow::Show(bool bState)
             ::ShowWindow(mWnd, SW_SHOWMINIMIZED);
             break;
           default:
-            if (CanTakeFocus()) {
+            if (CanTakeFocus() && !mAlwaysOnTop) {
               ::ShowWindow(mWnd, SW_SHOWNORMAL);
             } else {
               ::ShowWindow(mWnd, SW_SHOWNOACTIVATE);
@@ -1566,6 +1577,9 @@ NS_IMETHODIMP nsWindow::Show(bool bState)
         DWORD flags = SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW;
         if (wasVisible)
           flags |= SWP_NOZORDER;
+        if (mAlwaysOnTop) {
+          flags |= SWP_NOACTIVATE;
+        }
 
         if (mWindowType == eWindowType_popup) {
           // ensure popups are the topmost of the TOPMOST

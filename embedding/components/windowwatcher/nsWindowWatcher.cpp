@@ -1719,6 +1719,8 @@ nsWindowWatcher::EnsureFlagsSafeForContent(uint32_t aChromeFlags,
   aChromeFlags |= nsIWebBrowserChrome::CHROME_WINDOW_CLOSE;
   aChromeFlags &= ~nsIWebBrowserChrome::CHROME_WINDOW_LOWERED;
   aChromeFlags &= ~nsIWebBrowserChrome::CHROME_WINDOW_RAISED;
+  aChromeFlags &= ~nsIWebBrowserChrome::CHROME_ALWAYS_ON_TOP;
+  aChromeFlags &= ~nsIWebBrowserChrome::CHROME_SKIP_TASKBAR;
   aChromeFlags &= ~nsIWebBrowserChrome::CHROME_WINDOW_POPUP;
   /* Untrusted script is allowed to pose modal windows with a chrome
      scheme. This check could stand to be better. But it effectively
@@ -1856,6 +1858,12 @@ nsWindowWatcher::CalculateChromeFlagsForParent(mozIDOMWindowProxy* aParent,
 
   chromeFlags |= WinHasOption(aFeatures, "macsuppressanimation", 0, nullptr) ?
     nsIWebBrowserChrome::CHROME_MAC_SUPPRESS_ANIMATION : 0;
+
+  chromeFlags |= WinHasOption(aFeatures, "alwaysontop", 0, nullptr) ?
+    nsIWebBrowserChrome::CHROME_ALWAYS_ON_TOP : 0;
+
+  chromeFlags |= WinHasOption(aFeatures, "skiptaskbar", 0, nullptr) ?
+    nsIWebBrowserChrome::CHROME_SKIP_TASKBAR : 0;
 
   chromeFlags |= WinHasOption(aFeatures, "chrome", 0, nullptr) ?
     nsIWebBrowserChrome::CHROME_OPENAS_CHROME : 0;
