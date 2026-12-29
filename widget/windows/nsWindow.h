@@ -620,6 +620,7 @@ protected:
   // Indicates that mouse events should be ignored and pass through to the
   // window below. This is currently only used for popups.
   bool                  mMouseTransparent;
+  bool                  mAlwaysOnTop;
 
   // Whether we're in the process of sending a WM_SETTEXT ourselves
   bool                  mSendingSetText;

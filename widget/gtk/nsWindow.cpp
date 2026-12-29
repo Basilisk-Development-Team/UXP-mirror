@@ -435,6 +435,7 @@ nsWindow::nsWindow()
     mHandleTouchEvent    = false;
 #endif
     mIsDragPopup         = false;
+    mAlwaysOnTop         = false;
     mIsX11Display        = GDK_IS_X11_DISPLAY(gdk_display_get_default());
 
     mContainer           = nullptr;
@@ -3777,6 +3778,15 @@ nsWindow::Create(nsIWidget* aParent,
             g_object_unref(group);
         }
 
+        mAlwaysOnTop = aInitData && aInitData->mAlwaysOnTop;
+        if (mAlwaysOnTop) {
+            gtk_window_set_keep_above(GTK_WINDOW(mShell), TRUE);
+        }
+
+        if (aInitData && aInitData->mSkipTaskbar) {
+            gtk_window_set_skip_taskbar_hint(GTK_WINDOW(mShell), TRUE);
+        }
+
         // Create a container to hold child windows and child GtkWidgets.
         GtkWidget *container = moz_container_new();
         mContainer = MOZ_CONTAINER(container);
@@ -3802,11 +3812,18 @@ nsWindow::Create(nsIWidget* aParent,
         gtk_widget_add_events(eventWidget, kEvents);
 
         gtk_container_add(GTK_CONTAINER(mShell), container);
+
+        if (mAlwaysOnTop) {
+            gtk_window_set_focus_on_map(GTK_WINDOW(mShell), FALSE);
+        }
+
         gtk_widget_realize(container);
 
         // make sure this is the focus widget in the container
         gtk_widget_show(container);
-        gtk_widget_grab_focus(container);
+        if (!mAlwaysOnTop) {
+            gtk_widget_grab_focus(container);
+        }
 
         // the drawing window
         mGdkWindow = gtk_widget_get_window(eventWidget);

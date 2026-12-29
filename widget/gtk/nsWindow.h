@@ -447,6 +447,7 @@ private:
     uint32_t            mHasMappedToplevel : 1,
                         mIsFullyObscured : 1,
                         mRetryPointerGrab : 1;
+    bool                mAlwaysOnTop;
     nsSizeMode          mSizeState;
     PluginType          mPluginType;
 

@@ -105,7 +105,9 @@ struct nsWidgetInitData {
       mIsDragPopup(false),
       mIsAnimationSuppressed(false),
       mSupportTranslucency(false),
-      mMouseTransparent(false)
+      mMouseTransparent(false),
+      mAlwaysOnTop(false),
+      mSkipTaskbar(false)
   {
   }
 
@@ -131,6 +133,8 @@ struct nsWidgetInitData {
   // true if the window should be transparent to mouse events. Currently this is
   // only valid for eWindowType_popup widgets
   bool          mMouseTransparent;
+  bool          mAlwaysOnTop;
+  bool          mSkipTaskbar;
 };
 
 #endif // nsWidgetInitData_h__
