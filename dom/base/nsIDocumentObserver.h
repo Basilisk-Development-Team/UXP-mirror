@@ -61,6 +61,14 @@ public:
   virtual void EndLoad(nsIDocument *aDocument) = 0;
 
   /**
+   * Notification that the state of a content node is about to change.
+   * Default implementation does nothing.
+   */
+  virtual void ContentStateWillChange(nsIDocument* aDocument,
+                                      nsIContent* aContent,
+                                      mozilla::EventStates aStateMask) {}
+
+  /**
    * Notification that the state of a content node has changed. 
    * (ie: gained or lost focus, became active or hovered over)
    * This method is called automatically by content objects 
@@ -174,6 +182,11 @@ NS_DEFINE_STATIC_IID_ACCESSOR(nsIDocumentObserver, NS_IDOCUMENT_OBSERVER_IID)
 
 #define NS_DECL_NSIDOCUMENTOBSERVER_ENDLOAD                                  \
     virtual void EndLoad(nsIDocument* aDocument) override;
+
+#define NS_DECL_NSIDOCUMENTOBSERVER_CONTENTSTATEWILLCHANGE                   \
+    virtual void ContentStateWillChange(nsIDocument* aDocument,              \
+                                        nsIContent* aContent,                \
+                                        mozilla::EventStates aStateMask) override;
 
 #define NS_DECL_NSIDOCUMENTOBSERVER_CONTENTSTATECHANGED                      \
     virtual void ContentStateChanged(nsIDocument* aDocument,                 \

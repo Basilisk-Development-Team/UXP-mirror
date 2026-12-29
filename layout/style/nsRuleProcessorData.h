@@ -452,7 +452,6 @@ struct MOZ_STACK_CLASS TreeMatchContext {
     , mIsTopmostScope(false)
     , mForAssignedSlot(false)
     , mRelativeSelectorAnchor(nullptr)
-    , mHasSelectorLaterSiblings(false)
   {
     if (aMatchVisited != eNeverMatchVisited) {
       nsILoadContext* loadContext = mDocument->GetLoadContext();
@@ -475,8 +474,6 @@ struct MOZ_STACK_CLASS TreeMatchContext {
   // relative selector.  This is deliberately separate from mScopes: an
   // explicit :scope inside :has() still refers to the API/style scope.
   mozilla::dom::Element* mRelativeSelectorAnchor;
-  // Propagate an outer sibling combinator through :is(), :not(), etc.
-  bool mHasSelectorLaterSiblings;
 
   // Bounded, lazily allocated cache for a single styling traversal. As with
   // mNthIndexCache, no entries survive into the next mutation/style flush.
@@ -488,6 +485,25 @@ struct MOZ_STACK_CLASS TreeMatchContext {
   };
   HasMatchCacheEntry mLastHasMatch;
   nsTArray<HasMatchCacheEntry> mHasMatchCache;
+
+  struct HasSiblingCacheEntry {
+    nsINode* mParent;
+    nsCSSSelectorList* mSelector;
+    Element* mLastMatched;
+    Element* mNextAnchor;
+    Element* mPrevAnchor;
+    bool mHasMatch;
+    HasSiblingCacheEntry()
+      : mParent(nullptr)
+      , mSelector(nullptr)
+      , mLastMatched(nullptr)
+      , mNextAnchor(nullptr)
+      , mPrevAnchor(nullptr)
+      , mHasMatch(false)
+    {
+    }
+  };
+  HasSiblingCacheEntry mLastHasSibling;
 };
 
 struct MOZ_STACK_CLASS RuleProcessorData {
@@ -746,7 +762,9 @@ enum class SelectorMatchesFlags : uint8_t
 
   // The selector should be blocked from matching because it is called
   // from outside the shadow tree.
-  IS_OUTSIDE_SHADOW_TREE = 1 << 3
+  IS_OUTSIDE_SHADOW_TREE = 1 << 3,
+  // Set when matching a compound selector that is not the subject of the rule.
+  IS_NON_SUBJECT = 1 << 4
 };
 MOZ_MAKE_ENUM_CLASS_BITWISE_OPERATORS(SelectorMatchesFlags)
 

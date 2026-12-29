@@ -317,6 +317,34 @@ public:
   // Restyle affected :has() anchors, retaining normal mutation invalidation.
   // With no state/attribute, aNode is the container of a content mutation.
   // Class changes are compared before mutation, while both values are known.
+  struct HasPreMatchEntry {
+    Element* mAnchor;
+    nsCSSSelectorList* mHasList;
+    bool mMatched;
+  };
+  void SnapshotHasPreMatches(Element* aElement, nsIAtom* aAttribute);
+  bool ApplyHasPostMatches(Element* aElement, nsIAtom* aAttribute);
+  void ContentStateWillChange(nsIContent* aContent, EventStates aStateMask);
+  void ContentWillBeRemoved(nsINode* aContainer, nsIContent* aChild);
+  bool ApplyHasStatePostMatches(Element* aElement, EventStates aStateMask);
+  bool ApplyHasRemovalPostMatches(nsINode* aContainer, nsIContent* aOldChild);
+  AutoTArray<HasPreMatchEntry, 16> mPendingHasPreMatches;
+  Element* mPendingHasAttrElement;
+  nsIAtom* mPendingHasAttrAtom;
+  nsRestyleHint mPendingHasHint;
+  AutoTArray<HasPreMatchEntry, 16> mPendingHasStatePreMatches;
+  Element* mPendingHasStateElement;
+  EventStates mPendingHasStateMask;
+  nsRestyleHint mPendingHasStateHint;
+  AutoTArray<HasPreMatchEntry, 16> mPendingHasRemovalPreMatches;
+  nsINode* mPendingHasRemovalContainer;
+  nsIContent* mPendingHasRemovalChild;
+  nsRestyleHint mPendingHasRemovalHint;
+
+  inline void RestyleIfHasAffected(Element* aAnchor, nsRestyleHint aHint,
+                                   const nsTArray<nsCSSSelector*>& aAnchors,
+                                   bool aAllAnchors,
+                                   nsCaseTreatment aCaseSensitive);
   void RestyleForHasPseudoClassChange(nsINode* aNode,
                                       EventStates aStateMask = EventStates(),
                                       nsIAtom* aAttribute = nullptr,
@@ -324,7 +352,9 @@ public:
                                       bool aCompareClasses = false,
                                       bool aIsTextChange = false,
                                       nsIContent* aChangedContent = nullptr,
-                                      bool aFollowingSiblings = false);
+                                      bool aFollowingSiblings = false,
+                                      bool aIsRemoval = false,
+                                      nsIContent* aRemovedChild = nullptr);
 
   // Process any pending restyles. This should be called after
   // CreateNeededFrames.

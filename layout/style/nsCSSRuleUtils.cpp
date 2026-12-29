@@ -645,10 +645,6 @@ nsCSSRuleUtils::SelectorMatches(Element* aElement,
 {
   NS_PRECONDITION(!aSelector->IsPseudoElement(),
                   "Pseudo-element snuck into SelectorMatches?");
-  AutoRestore<bool> laterSiblingsRestorer(
-    aTreeMatchContext.mHasSelectorLaterSiblings);
-  aTreeMatchContext.mHasSelectorLaterSiblings |=
-    aSelector->mOperator == '+' || aSelector->mOperator == '~';
   MOZ_ASSERT(aTreeMatchContext.mForStyling ||
                !aNodeMatchContext.mIsRelevantLink,
              "mIsRelevantLink should be set to false when mForStyling "
@@ -908,9 +904,12 @@ nsCSSRuleUtils::SelectorMatches(Element* aElement,
         } break;
 
         case CSSPseudoClassType::has: {
+          bool isNonSubject =
+            bool(aSelectorFlags & SelectorMatchesFlags::IS_NON_SUBJECT);
           if (!RelativeSelectorListMatches(aElement,
                                            pseudoClass->u.mSelectorList,
-                                           aTreeMatchContext)) {
+                                           aTreeMatchContext,
+                                           isNonSubject)) {
             return false;
           }
         } break;
@@ -1582,7 +1581,7 @@ nsCSSRuleUtils::SelectorMatchesTree(Element* aPrevElement,
                         selector,
                         nodeContext,
                         aTreeMatchContext,
-                        SelectorMatchesFlags::NONE)) {
+                        SelectorMatchesFlags::IS_NON_SUBJECT)) {
       // to avoid greedy matching, we need to recur if this is a
       // descendant or general sibling combinator and the next
       // combinator is different, but we can make an exception for
@@ -1740,347 +1739,6 @@ matchesSubtree(nsIContent* aRoot,
   return false;
 }
 
-using HasSelectorDependency = nsCSSRuleUtils::HasSelectorDependency;
-
-static void
-AddHasDependencyAtom(nsTArray<nsCOMPtr<nsIAtom>>& aAtoms, nsIAtom* aAtom)
-{
-  if (!aAtoms.Contains(aAtom)) {
-    aAtoms.AppendElement(aAtom);
-  }
-}
-
-// Collect every branch before matching, including :is() and legacy :not().
-void
-nsCSSHasSelectorData::Branch::AddSelector(nsCSSSelector* aSelector)
-{
-  for (nsCSSSelector* selector = aSelector; selector; selector = selector->mNext) {
-    if (selector->mIDList) {
-      AddHasDependencyAtom(mAttributes, nsGkAtoms::id);
-    }
-    for (nsAtomList* cls = selector->mClassList; cls; cls = cls->mNext) {
-      AddHasDependencyAtom(mClasses, cls->mAtom);
-    }
-    for (nsAttrSelector* attr = selector->mAttrList; attr; attr = attr->mNext) {
-      // Include both spellings and conservatively ignore namespaces here.
-      AddHasDependencyAtom(mAttributes, attr->mLowercaseAttr);
-      AddHasDependencyAtom(mAttributes, attr->mCasedAttr);
-    }
-    for (nsPseudoClassList* pseudo = selector->mPseudoClassList;
-         pseudo; pseudo = pseudo->mNext) {
-      mStates |= nsCSSPseudoClasses::sPseudoClassStateDependences[
-        static_cast<CSSPseudoClassTypeBase>(pseudo->mType)];
-      if (nsCSSPseudoClasses::HasSelectorListArg(pseudo->mType)) {
-        for (nsCSSSelectorList* list = pseudo->u.mSelectorList;
-             list; list = list->mNext) {
-          AddSelector(list->mSelectors);
-        }
-        continue;
-      }
-      // State-only pseudo-classes are invalidated by ContentStateChanged,
-      // including when an attribute changes a form control's state. They do
-      // not depend on arbitrary attributes. In particular, treating
-      // html:has(:fullscreen) as an all-attribute dependency restyles the
-      // entire document for unrelated changes such as tooltip positioning.
-      if (!nsCSSPseudoClasses::sPseudoClassStates[
-            static_cast<CSSPseudoClassTypeBase>(pseudo->mType)].IsEmpty()) {
-        continue;
-      }
-      switch (pseudo->mType) {
-        case CSSPseudoClassType::mozHasRelativeAnchor:
-        case CSSPseudoClassType::empty:
-        case CSSPseudoClassType::mozOnlyWhitespace:
-        case CSSPseudoClassType::mozEmptyExceptChildrenWithLocalname:
-        case CSSPseudoClassType::root:
-        case CSSPseudoClassType::scope:
-        case CSSPseudoClassType::firstChild:
-        case CSSPseudoClassType::lastChild:
-        case CSSPseudoClassType::onlyChild:
-        case CSSPseudoClassType::firstNode:
-        case CSSPseudoClassType::lastNode:
-        case CSSPseudoClassType::firstOfType:
-        case CSSPseudoClassType::lastOfType:
-        case CSSPseudoClassType::onlyOfType:
-        case CSSPseudoClassType::nthChild:
-        case CSSPseudoClassType::nthLastChild:
-        case CSSPseudoClassType::nthOfType:
-        case CSSPseudoClassType::nthLastOfType:
-          break;
-        default:
-          // Pseudo-classes can depend on attributes implicitly (:lang(),
-          // :dir(), etc.). Keep those cases conservative.
-          mAllAttributes = true;
-          break;
-      }
-    }
-    if (selector->mNegations) {
-      AddSelector(selector->mNegations);
-    }
-  }
-}
-
-void
-nsCSSHasSelectorData::Branch::Merge(const Branch& aOther)
-{
-  MOZ_ASSERT(mCombinator == aOther.mCombinator && mIsLocal == aOther.mIsLocal);
-  mStates |= aOther.mStates;
-  mAllAttributes |= aOther.mAllAttributes;
-  mCanFilterContent &= aOther.mCanFilterContent;
-  for (nsIAtom* attr : aOther.mAttributes) {
-    AddHasDependencyAtom(mAttributes, attr);
-  }
-  for (nsIAtom* cls : aOther.mClasses) {
-    AddHasDependencyAtom(mClasses, cls);
-  }
-}
-
-void
-HasSelectorDependency::AddSelectorData(nsCSSHasSelectorData* aData, bool aSibling)
-{
-  auto& lastSelector = aSibling ? mLastSiblingSelector : mLastSelector;
-  if (lastSelector == aData) {
-    return;
-  }
-  auto& branches = aSibling ? mSiblingBranches : mBranches;
-  for (const auto& source : aData->mBranches) {
-    if (aSibling && !source.IsSibling()) {
-      continue;
-    }
-    nsCSSHasSelectorData::Branch* destination = nullptr;
-    for (auto& branch : branches) {
-      if (branch.mCombinator == source.mCombinator &&
-          branch.mIsLocal == source.mIsLocal) {
-        destination = &branch;
-        break;
-      }
-    }
-    if (destination) {
-      destination->Merge(source);
-    } else {
-      branches.AppendElement(source);
-    }
-  }
-  lastSelector = aData;
-}
-
-// A local compound cannot observe children, ancestors, or state propagated
-// from descendants. Keep structural/state/complex functional arguments on the
-// conservative path; plain :is()/:not() compounds are safe to narrow.
-static bool
-IsLocalHasCompound(nsCSSSelector* aSelector)
-{
-  for (nsPseudoClassList* pseudo = aSelector->mPseudoClassList;
-       pseudo; pseudo = pseudo->mNext) {
-    switch (pseudo->mType) {
-      case CSSPseudoClassType::is:
-      case CSSPseudoClassType::matches:
-      case CSSPseudoClassType::any:
-      case CSSPseudoClassType::where:
-      case CSSPseudoClassType::mozAny:
-      case CSSPseudoClassType::mozAnyPrivate:
-        break;
-      default:
-        return false;
-    }
-    for (nsCSSSelectorList* list = pseudo->u.mSelectorList;
-         list; list = list->mNext) {
-      if (list->mSelectors &&
-          (list->mSelectors->mNext || !IsLocalHasCompound(list->mSelectors))) {
-        return false;
-      }
-    }
-  }
-  for (nsCSSSelector* negation = aSelector->mNegations;
-       negation; negation = negation->mNegations) {
-    if (negation->mNext || !IsLocalHasCompound(negation)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-nsCSSHasSelectorData::nsCSSHasSelectorData(nsCSSSelectorList* aList)
-{
-  for (nsCSSSelectorList* list = aList; list; list = list->mNext) {
-    Branch* branch = mBranches.AppendElement();
-    branch->AddSelector(list->mSelectors);
-    nsCSSSelector* anchor = list->mSelectors;
-    while (anchor->mNext) {
-      anchor = anchor->mNext;
-    }
-    branch->mCombinator = anchor->mOperator;
-    branch->mIsLocal = list->mSelectors->mNext == anchor &&
-                       IsLocalHasCompound(list->mSelectors);
-    // A local descendant/child compound with a required class cannot change
-    // its match when a subtree containing none of its classes is inserted or
-    // removed. Sibling and structural selectors must remain conservative.
-    branch->mCanFilterContent = branch->mIsLocal && !branch->IsSibling() &&
-                                list->mSelectors->mClassList;
-    mHasSibling |= branch->IsSibling();
-  }
-}
-
-bool
-nsCSSHasSelectorData::Branch::MightDependOnAttribute(
-  Element* aElement, nsIAtom* aAttribute, const nsAttrValue* aNewClasses,
-  bool aCompareClasses) const
-{
-  if (mAllAttributes || mAttributes.Contains(aAttribute)) {
-    return true;
-  }
-  if (aAttribute != nsGkAtoms::_class) {
-    return false;
-  }
-  const nsAttrValue* classes = aElement->GetClasses();
-  nsCaseTreatment caseTreatment =
-    aElement->OwnerDoc()->GetCompatibilityMode() == eCompatibility_NavQuirks
-      ? eIgnoreCase : eCaseMatters;
-  for (nsIAtom* cls : mClasses) {
-    bool hadClass = classes && classes->Contains(cls, caseTreatment);
-    if (aCompareClasses) {
-      bool hasClass = aNewClasses && aNewClasses->Contains(cls, caseTreatment);
-      if (hadClass != hasClass) {
-        return true;
-      }
-    } else if (hadClass) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool
-nsCSSHasSelectorData::Branch::MightDependOnContent(
-  nsIContent* aChangedContent, bool aFollowingSiblings) const
-{
-  if (!mCanFilterContent || !aChangedContent) {
-    return true;
-  }
-  nsCaseTreatment caseTreatment =
-    aChangedContent->OwnerDoc()->GetCompatibilityMode() == eCompatibility_NavQuirks
-      ? eIgnoreCase : eCaseMatters;
-  for (nsIContent* root = aChangedContent; root;
-       root = aFollowingSiblings ? root->GetNextSibling() : nullptr) {
-    for (nsIContent* node = root; node; node = node->GetNextNode(root)) {
-      if (!node->IsElement()) {
-        continue;
-      }
-      const nsAttrValue* classes = node->AsElement()->GetClasses();
-      if (classes) {
-        for (nsIAtom* cls : mClasses) {
-          if (classes->Contains(cls, caseTreatment)) {
-            return true;
-          }
-        }
-      }
-    }
-  }
-  return false;
-}
-
-bool
-HasSelectorDependency::MightDependOnChange(
-  Element* aAnchor, nsINode* aNode, EventStates aStateMask,
-  nsIAtom* aAttribute, const nsAttrValue* aNewClasses,
-  bool aCompareClasses, bool aSibling, bool aNodeIsFollowingSibling,
-  bool aIsTextChange, nsIContent* aChangedContent,
-  bool aFollowingSiblings) const
-{
-  bool contentChange = !aAttribute && aStateMask.IsEmpty();
-  for (const auto& branch : mBranches) {
-    if ((aIsTextChange && branch.mIsLocal) ||
-        branch.IsSibling() != aSibling ||
-        // A sibling-relative selector can only observe siblings before the
-        // changed subtree. This also applies when the selector continues
-        // into that sibling's descendants, not just to a local compound.
-        (aSibling && branch.IsSibling() && !aNodeIsFollowingSibling) ||
-        (!aStateMask.IsEmpty() &&
-         !branch.mStates.HasAtLeastOneOfStates(aStateMask)) ||
-        (aAttribute && !branch.MightDependOnAttribute(
-          aNode->AsElement(), aAttribute, aNewClasses, aCompareClasses))) {
-      continue;
-    }
-    if (branch.mIsLocal) {
-      if (aSibling) {
-        nsINode* parent = aAnchor->GetParentNode();
-        if (contentChange) {
-          // Changing a sibling's contents cannot affect a local compound.
-          if (aNode != parent) {
-            continue;
-          }
-        } else {
-          if (aNode->GetParentNode() != parent) {
-            continue;
-          }
-          if (branch.mCombinator == '+') {
-            if (aAnchor->GetNextElementSibling() != aNode) {
-              continue;
-            }
-          } else if (!aNodeIsFollowingSibling) {
-            continue;
-          }
-        }
-      } else if (branch.mCombinator == '>') {
-        if (contentChange ? aNode != aAnchor
-                          : aNode->GetParentNode() != aAnchor) {
-          continue;
-        }
-      }
-    }
-    if (contentChange && !branch.MightDependOnContent(
-          aChangedContent, aFollowingSiblings)) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-bool
-HasSelectorDependency::MightAffectSiblingAnchor(
-  nsINode* aParent, nsINode* aNode, EventStates aStateMask,
-  nsIAtom* aAttribute, const nsAttrValue* aNewClasses,
-  bool aCompareClasses, bool aIsTextChange) const
-{
-  bool contentChange = !aAttribute && aStateMask.IsEmpty();
-  for (const auto& branch : mSiblingBranches) {
-    if ((aIsTextChange && branch.mIsLocal) ||
-        !branch.IsSibling() ||
-        (branch.mIsLocal && (contentChange ? aNode != aParent
-                            : aNode->GetParentNode() != aParent)) ||
-        (!aStateMask.IsEmpty() &&
-         !branch.mStates.HasAtLeastOneOfStates(aStateMask)) ||
-        (aAttribute && !branch.MightDependOnAttribute(
-          aNode->AsElement(), aAttribute, aNewClasses, aCompareClasses))) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-static void
-DeleteHasSelectorDependency(void*, nsIAtom*, void* aValue, void*)
-{
-  delete static_cast<HasSelectorDependency*>(aValue);
-}
-
-static HasSelectorDependency*
-EnsureHasSelectorDependency(nsINode* aNode)
-{
-  auto* dependency = static_cast<HasSelectorDependency*>(
-    aNode->GetProperty(nsGkAtoms::hasSelectorDependency));
-  if (!dependency) {
-    dependency = new HasSelectorDependency;
-    if (NS_FAILED(aNode->SetProperty(nsGkAtoms::hasSelectorDependency, dependency,
-                                    DeleteHasSelectorDependency))) {
-      delete dependency;
-      return nullptr;
-    }
-  }
-  return dependency;
-}
-
 // For a chain of child combinators, only the final depth can match. Do not
 // descend into deeper subtrees, even when the rightmost compound is absent.
 static bool
@@ -2157,16 +1815,64 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
     if (leftmost == relative->mSelectors) {
       char combinator = leftmost->mNext->mOperator;
       if (combinator == '>' || combinator == '+' || combinator == '~') {
+        bool useSiblingCache = (combinator == '~' && !aList->mNext &&
+                                aAnchor->GetParent());
+        auto& sibCache = aTreeMatchContext.mLastHasSibling;
+        if (useSiblingCache &&
+            sibCache.mParent == aAnchor->GetParent() &&
+            sibCache.mSelector == aList) {
+          if (aAnchor == sibCache.mNextAnchor) {
+            sibCache.mPrevAnchor = nullptr;
+            if (!sibCache.mHasMatch) {
+              sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+              return false;
+            }
+            if (aAnchor != sibCache.mLastMatched) {
+              sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+              return true;
+            }
+          } else if (aAnchor == sibCache.mPrevAnchor) {
+            sibCache.mNextAnchor = nullptr;
+            sibCache.mPrevAnchor = aAnchor->GetPreviousElementSibling();
+            if (sibCache.mHasMatch) {
+              return true;
+            }
+            Element* nextSib = aAnchor->GetNextElementSibling();
+            if (nextSib &&
+                matchesCandidate(nextSib, relative, aTreeMatchContext)) {
+              sibCache.mLastMatched = nextSib;
+              sibCache.mHasMatch = true;
+              return true;
+            }
+            return false;
+          }
+        }
         Element* candidate = combinator == '>'
           ? aAnchor->GetFirstElementChild()
           : aAnchor->GetNextElementSibling();
         for (; candidate; candidate = candidate->GetNextElementSibling()) {
           if (matchesCandidate(candidate, relative, aTreeMatchContext)) {
+            if (useSiblingCache) {
+              sibCache.mParent = aAnchor->GetParent();
+              sibCache.mSelector = aList;
+              sibCache.mLastMatched = candidate;
+              sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+              sibCache.mPrevAnchor = aAnchor->GetPreviousElementSibling();
+              sibCache.mHasMatch = true;
+            }
             return true;
           }
           if (combinator == '+') {
             break;
           }
+        }
+        if (useSiblingCache) {
+          sibCache.mParent = aAnchor->GetParent();
+          sibCache.mSelector = aList;
+          sibCache.mLastMatched = nullptr;
+          sibCache.mNextAnchor = aAnchor->GetNextElementSibling();
+          sibCache.mPrevAnchor = aAnchor->GetPreviousElementSibling();
+          sibCache.mHasMatch = false;
         }
         continue;
       }
@@ -2196,18 +1902,38 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
         break;
 
       case char16_t('>'):
-      case char16_t(' '):
+      case char16_t(' '): {
+        nsCSSSelector* subject = relative->mSelectors;
+        nsIAtom* reqTag = (subject->mLowercaseTag &&
+                           subject->mLowercaseTag == subject->mCasedTag &&
+                           subject->mNameSpace == kNameSpaceID_Unknown)
+                          ? subject->mLowercaseTag.get() : nullptr;
+        nsIAtom* reqID = (subject->mIDList &&
+                          aTreeMatchContext.mCompatMode != eCompatibility_NavQuirks)
+                         ? subject->mIDList->mAtom.get() : nullptr;
+        bool reqClass = subject->mClassList != nullptr;
         for (nsIContent* node = aAnchor->GetFirstChild();
              node;
              node = node->GetNextNode(aAnchor)) {
-          if (node->IsElement() &&
-              matchesCandidate(node->AsElement(),
-                               relative,
-                               aTreeMatchContext)) {
+          if (!node->IsElement()) {
+            continue;
+          }
+          Element* elem = node->AsElement();
+          if (reqTag && elem->NodeInfo()->NameAtom() != reqTag) {
+            continue;
+          }
+          if (reqID && (!elem->HasID() || elem->GetID() != reqID)) {
+            continue;
+          }
+          if (reqClass && !elem->MayHaveClass()) {
+            continue;
+          }
+          if (matchesCandidate(elem, relative, aTreeMatchContext)) {
             return true;
           }
         }
         break;
+      }
 
       default:
         MOZ_ASSERT(false, "unexpected relative selector combinator");
@@ -2222,34 +1948,22 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
 nsCSSRuleUtils::RelativeSelectorListMatches(
   Element* aAnchor,
   nsCSSSelectorList* aList,
-  TreeMatchContext& aTreeMatchContext)
+  TreeMatchContext& aTreeMatchContext,
+  bool aIsNonSubject)
 {
   MOZ_ASSERT(aAnchor);
   MOZ_ASSERT(aList);
 
   if (aTreeMatchContext.mForStyling) {
-    if (!aList->mHasSelectorData) {
-      aList->mHasSelectorData = new nsCSSHasSelectorData(aList);
-    }
-    const auto& data = aList->mHasSelectorData;
-    // The document marker makes mutations in documents without styled :has()
-    // selectors a constant-time no-op. All markers use the same property type.
-    EnsureHasSelectorDependency(aAnchor->OwnerDoc());
-    if (auto* dependency = EnsureHasSelectorDependency(aAnchor)) {
-      dependency->AddSelectorData(data, false);
-      dependency->mRestyleLaterSiblings |=
-        aTreeMatchContext.mHasSelectorLaterSiblings;
-    }
-    if (data->mHasSibling && aAnchor->GetParent()) {
-      if (auto* dependency = EnsureHasSelectorDependency(aAnchor->GetParent())) {
-        dependency->AddSelectorData(data, true);
-      }
+    aAnchor->SetAffectedByHas();
+    if (aIsNonSubject) {
+      aAnchor->SetAffectedByNonSubjectHas();
     }
   }
 
   // Register dependencies above even on a hit: the same anchor can be
   // reached through an outer sibling combinator later in this traversal.
-  bool canCache = aTreeMatchContext.mForStyling &&
+  bool canCache =
     !aTreeMatchContext.mForScopedStyle &&
     !aTreeMatchContext.HasSpecifiedScope() &&
     !aTreeMatchContext.mScopedRoot &&
@@ -2272,12 +1986,23 @@ nsCSSRuleUtils::RelativeSelectorListMatches(
   auto* entry = &last;
   if (last.mAnchor) {
     auto& cache = aTreeMatchContext.mHasMatchCache;
-    const uint32_t cacheSize = 256;
+    const uint32_t cacheSize = 64;
     if (cache.IsEmpty()) {
       cache.SetLength(cacheSize);
       cache[HashGeneric(last.mAnchor, last.mSelector) % cacheSize] = last;
     }
-    entry = &cache[HashGeneric(aAnchor, aList) % cacheSize];
+    uint32_t idx = HashGeneric(aAnchor, aList) % cacheSize;
+    uint32_t altIdx = (idx + 1) % cacheSize;
+    if (cache[idx].mAnchor == aAnchor && cache[idx].mSelector == aList) {
+      entry = &cache[idx];
+    } else if (cache[altIdx].mAnchor == aAnchor &&
+               cache[altIdx].mSelector == aList) {
+      entry = &cache[altIdx];
+    } else if (!cache[idx].mAnchor) {
+      entry = &cache[idx];
+    } else {
+      entry = &cache[altIdx];
+    }
   }
   if (entry->mAnchor != aAnchor || entry->mSelector != aList) {
     bool matches = RelativeSelectorListMatchesUncached(aAnchor, aList,

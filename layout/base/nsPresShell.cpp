@@ -4128,16 +4128,33 @@ PresShell::CharacterDataChanged(nsIDocument *aDocument,
   nsIContent *container = aContent->GetParent();
   uint32_t selectorFlags =
     container ? (container->GetFlags() & NODE_ALL_SELECTOR_FLAGS) : 0;
-  if (selectorFlags != 0 && !aContent->IsRootOfAnonymousSubtree()) {
+  if (container && !aContent->IsRootOfAnonymousSubtree()) {
     Element* element = container->AsElement();
-    if (aInfo->mAppend && !aContent->GetNextSibling())
-      mPresContext->RestyleManager()->RestyleForAppend(element, aContent);
-    else
-      mPresContext->RestyleManager()->RestyleForInsertOrChange(element, aContent);
+    if (selectorFlags != 0) {
+      if (aInfo->mAppend && !aContent->GetNextSibling()) {
+        mPresContext->RestyleManager()->RestyleForAppend(element, aContent);
+      } else {
+        mPresContext->RestyleManager()->RestyleForInsertOrChange(element, aContent);
+      }
+    } else if (aContent->IsNodeOfType(nsINode::eTEXT)) {
+      mPresContext->RestyleManager()->RestyleForHasPseudoClassChange(
+        element, EventStates(), nullptr, nullptr, false, true, aContent);
+    }
   }
 
   mFrameConstructor->CharacterDataChanged(aContent, aInfo);
   VERIFY_STYLE_TREE;
+}
+
+void
+PresShell::ContentStateWillChange(nsIDocument* aDocument,
+                                  nsIContent* aContent,
+                                  EventStates aStateMask)
+{
+  if (mIsDocumentGone || !mDidInitialize || !mPresContext) {
+    return;
+  }
+  mPresContext->RestyleManager()->ContentStateWillChange(aContent, aStateMask);
 }
 
 void
@@ -4309,6 +4326,20 @@ PresShell::ContentInserted(nsIDocument* aDocument,
   }
 
   VERIFY_STYLE_TREE;
+}
+
+void
+PresShell::ContentWillBeRemoved(nsIDocument* aDocument,
+                                nsIContent* aContainer,
+                                nsIContent* aChild,
+                                int32_t aIndexInContainer,
+                                nsIContent* aPreviousSibling)
+{
+  if (mIsDocumentGone || !mDidInitialize || !mPresContext) {
+    return;
+  }
+  nsINode* container = NODE_FROM(aContainer, aDocument);
+  mPresContext->RestyleManager()->ContentWillBeRemoved(container, aChild);
 }
 
 void

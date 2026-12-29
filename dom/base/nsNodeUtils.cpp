@@ -200,6 +200,30 @@ nsNodeUtils::ContentInserted(nsINode* aContainer,
 }
 
 void
+nsNodeUtils::ContentWillBeRemoved(nsINode* aContainer,
+                                  nsIContent* aChild,
+                                  int32_t aIndexInContainer,
+                                  nsIContent* aPreviousSibling)
+{
+  NS_PRECONDITION(aContainer->IsNodeOfType(nsINode::eCONTENT) ||
+                  aContainer->IsNodeOfType(nsINode::eDOCUMENT),
+                  "container must be an nsIContent or an nsIDocument");
+  nsIContent* container;
+  nsIDocument* doc = aContainer->OwnerDoc();
+  nsIDocument* document;
+  if (aContainer->IsNodeOfType(nsINode::eCONTENT)) {
+    container = static_cast<nsIContent*>(aContainer);
+    document = doc;
+  } else {
+    container = nullptr;
+    document = static_cast<nsIDocument*>(aContainer);
+  }
+  IMPL_MUTATION_NOTIFICATION(ContentWillBeRemoved, aContainer,
+                             (document, container, aChild, aIndexInContainer,
+                              aPreviousSibling));
+}
+
+void
 nsNodeUtils::ContentRemoved(nsINode* aContainer,
                             nsIContent* aChild,
                             int32_t aIndexInContainer,

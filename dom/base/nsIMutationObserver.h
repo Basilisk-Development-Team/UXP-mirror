@@ -272,6 +272,16 @@ public:
                                int32_t aIndexInContainer) = 0;
 
   /**
+   * Notification that a content node is about to be removed from the child
+   * list of another node in the tree. Default implementation does nothing.
+   */
+  virtual void ContentWillBeRemoved(nsIDocument* aDocument,
+                                    nsIContent* aContainer,
+                                    nsIContent* aChild,
+                                    int32_t aIndexInContainer,
+                                    nsIContent* aPreviousSibling) {}
+
+  /**
    * Notification that a content node has been removed from the child list of
    * another node in the tree.
    *
@@ -381,6 +391,13 @@ NS_DEFINE_STATIC_IID_ACCESSOR(nsIMutationObserver, NS_IMUTATION_OBSERVER_IID)
                                  nsIContent* aContainer,                     \
                                  nsIContent* aChild,                         \
                                  int32_t aIndexInContainer) override;
+
+#define NS_DECL_NSIMUTATIONOBSERVER_CONTENTWILLBEREMOVED                     \
+    virtual void ContentWillBeRemoved(nsIDocument* aDocument,                \
+                                      nsIContent* aContainer,                \
+                                      nsIContent* aChild,                    \
+                                      int32_t aIndexInContainer,             \
+                                      nsIContent* aPreviousSibling) override;
 
 #define NS_DECL_NSIMUTATIONOBSERVER_CONTENTREMOVED                           \
     virtual void ContentRemoved(nsIDocument* aDocument,                      \

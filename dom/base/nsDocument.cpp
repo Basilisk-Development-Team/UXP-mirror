@@ -4960,6 +4960,15 @@ nsDocument::UnblockDOMContentLoaded()
 }
 
 void
+nsDocument::ContentStateWillChange(nsIContent* aContent, EventStates aStateMask)
+{
+  NS_PRECONDITION(!nsContentUtils::IsSafeToRunScript(),
+                  "Someone forgot a scriptblocker");
+  NS_DOCUMENT_NOTIFY_OBSERVERS(ContentStateWillChange,
+                               (this, aContent, aStateMask));
+}
+
+void
 nsDocument::ContentStateChanged(nsIContent* aContent, EventStates aStateMask)
 {
   NS_PRECONDITION(!nsContentUtils::IsSafeToRunScript(),

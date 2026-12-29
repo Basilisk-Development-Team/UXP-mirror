@@ -1846,6 +1846,10 @@ RuleCascadeData::RuleCascadeData(bool aQuirksMode)
   , mXULTreeRules(&RuleHash::TagTable_Ops, sizeof(RuleHashTagTableEntry))
   , mKeyframesRuleTable()
   , mCounterStyleRuleTable()
+  , mHasSelectors(false)
+  , mHasSiblingSelectors(false)
+  , mHasEmptySelectors(false)
+  , mHasStructuralSelectors(false)
   , mQuirksMode(aQuirksMode)
 {
   memset(mPseudoElementRuleHashes, 0, sizeof(mPseudoElementRuleHashes));
@@ -2152,6 +2156,16 @@ RestyleHintForSelectorWithAttributeChange(nsRestyleHint aCurrentHint,
       }
     }
 
+    // A rightmost selector with neither an ID nor an attribute matches most
+    // descendants of the changed element, and the caller would then run a full
+    // RestrictedSelectorMatches() against it for every one of them before
+    // restyling a set that eRestyle_Subtree would have restyled anyway, without
+    // the match pass.  For a class-only subject on a card grid that is the
+    // difference between one restyle pass and one plus five thousand matches.
+    if (!aRightmostSelector->mIDList && !aRightmostSelector->mAttrList) {
+      return eRestyle_Subtree;
+    }
+
     return eRestyle_SomeDescendants;
   }
 
@@ -2427,6 +2441,11 @@ RuleCascadeData::AddSelector(
     for (nsPseudoClassList* pseudoClass = negation->mPseudoClassList;
          pseudoClass;
          pseudoClass = pseudoClass->mNext) {
+      if (pseudoClass->mType == CSSPseudoClassType::has) {
+        AddHasSelector(aSelectorInTopLevel, pseudoClass->u.mSelectorList,
+                       aRightmostSelector);
+        continue;
+      }
       if (nsCSSPseudoClasses::HasSelectorListArg(pseudoClass->mType)) {
         for (nsCSSSelectorList* l = pseudoClass->u.mSelectorList; l;
              l = l->mNext) {
@@ -2440,6 +2459,386 @@ RuleCascadeData::AddSelector(
   }
 
   return true;
+}
+
+static void
+AppendHasEntry(
+  nsClassHashtable<nsPtrHashKey<nsIAtom>,
+                   nsTArray<RuleCascadeData::HasInvalidationEntry>>& aTable,
+  nsIAtom* aKey,
+  const RuleCascadeData::HasInvalidationEntry& aEntry)
+{
+  nsTArray<RuleCascadeData::HasInvalidationEntry>* list = aTable.Get(aKey);
+  if (!list) {
+    list = new nsTArray<RuleCascadeData::HasInvalidationEntry>();
+    aTable.Put(aKey, list);
+  }
+  list->AppendElement(aEntry);
+}
+
+void
+RuleCascadeData::AddHasSelector(nsCSSSelector* aAnchorSelector,
+                                nsCSSSelectorList* aHasList,
+                                nsCSSSelector* aRightmostSelector)
+{
+  mHasSelectors = true;
+  bool isSubject = (aAnchorSelector == aRightmostSelector);
+  bool affectsLaterSiblings = false;
+  for (nsCSSSelector* s = aRightmostSelector; s && s != aAnchorSelector;
+       s = s->mNext) {
+    if (s->mNext && (s->mNext->mOperator == '+' || s->mNext->mOperator == '~')) {
+      affectsLaterSiblings = true;
+      break;
+    }
+  }
+  nsRestyleHint baseHint = isSubject ? eRestyle_Self : eRestyle_Subtree;
+  if (affectsLaterSiblings) {
+    baseHint = nsRestyleHint(baseHint | eRestyle_LaterSiblings);
+  }
+
+  for (nsCSSSelectorList* relative = aHasList; relative;
+       relative = relative->mNext) {
+    if (!relative->mSelectors || !relative->mSelectors->mNext) {
+      continue;
+    }
+    nsCSSSelector* anchor = relative->mSelectors;
+    while (anchor->mNext) {
+      anchor = anchor->mNext;
+    }
+    char16_t combinator = anchor->mOperator;
+    bool isLocal = (relative->mSelectors->mNext == anchor);
+    HasInvalidationDirection dir;
+    if (combinator == '+') {
+      mHasSiblingSelectors = true;
+      dir = isLocal ? HasInvalidationDirection::PrevElementSibling
+                    : HasInvalidationDirection::PrevSiblings;
+    } else if (combinator == '~') {
+      mHasSiblingSelectors = true;
+      dir = HasInvalidationDirection::PrevSiblings;
+    } else if (combinator == '>') {
+      dir = isLocal ? HasInvalidationDirection::Parent
+                    : HasInvalidationDirection::Ancestor;
+    } else {
+      dir = HasInvalidationDirection::Ancestor;
+    }
+
+    HasInvalidationEntry entry;
+    entry.mStates = EventStates();
+    entry.mAnchorSelector = aAnchorSelector;
+    entry.mStateSelector = nullptr;
+    entry.mDirection = dir;
+    entry.mRestyleHint = baseHint;
+    entry.mIsLocal = isLocal;
+    entry.mAffectsLaterSiblings = affectsLaterSiblings;
+    entry.mNeedsTextChange = false;
+
+    bool keyed = false;
+    nsCSSSelector* subject = relative->mSelectors;
+    for (nsCSSSelector* sel = subject; sel && sel != anchor; sel = sel->mNext) {
+      for (nsAtomList* cls = sel->mClassList; cls; cls = cls->mNext) {
+        AppendHasEntry(mHasByClass, cls->mAtom, entry);
+        keyed = true;
+      }
+      for (nsAtomList* id = sel->mIDList; id; id = id->mNext) {
+        AppendHasEntry(mHasByID, id->mAtom, entry);
+        keyed = true;
+      }
+      for (nsAttrSelector* attr = sel->mAttrList; attr; attr = attr->mNext) {
+        AppendHasEntry(mHasByAttr, attr->mLowercaseAttr, entry);
+        if (attr->mCasedAttr != attr->mLowercaseAttr) {
+          AppendHasEntry(mHasByAttr, attr->mCasedAttr, entry);
+        }
+        keyed = true;
+      }
+      if (sel->mLowercaseTag) {
+        AppendHasEntry(mHasByTag, sel->mLowercaseTag, entry);
+        keyed = true;
+      }
+      for (nsPseudoClassList* pseudo = sel->mPseudoClassList;
+           pseudo; pseudo = pseudo->mNext) {
+        if (pseudo->mType == CSSPseudoClassType::lang ||
+            pseudo->mType == CSSPseudoClassType::dir) {
+          mHasStructuralSelectors = true;
+        }
+        EventStates stateDeps =
+          nsCSSPseudoClasses::sPseudoClassStateDependences[
+            static_cast<CSSPseudoClassTypeBase>(pseudo->mType)];
+        if (!stateDeps.IsEmpty()) {
+          HasInvalidationEntry stateEntry = entry;
+          stateEntry.mStates = stateDeps;
+          stateEntry.mStateSelector = sel;
+          mHasByState.AppendElement(stateEntry);
+          keyed = true;
+        } else if (pseudo->mType == CSSPseudoClassType::lang) {
+          AppendHasEntry(mHasByAttr, nsGkAtoms::lang, entry);
+          keyed = true;
+        } else if (pseudo->mType == CSSPseudoClassType::dir) {
+          AppendHasEntry(mHasByAttr, nsGkAtoms::dir, entry);
+          keyed = true;
+        } else if (pseudo->mType == CSSPseudoClassType::empty ||
+                   pseudo->mType == CSSPseudoClassType::mozOnlyWhitespace) {
+          mHasEmptySelectors = true;
+          entry.mNeedsTextChange = true;
+        } else if (pseudo->mType == CSSPseudoClassType::firstChild ||
+                   pseudo->mType == CSSPseudoClassType::lastChild ||
+                   pseudo->mType == CSSPseudoClassType::onlyChild ||
+                   pseudo->mType == CSSPseudoClassType::firstOfType ||
+                   pseudo->mType == CSSPseudoClassType::lastOfType ||
+                   pseudo->mType == CSSPseudoClassType::onlyOfType ||
+                   pseudo->mType == CSSPseudoClassType::nthChild ||
+                   pseudo->mType == CSSPseudoClassType::nthLastChild ||
+                   pseudo->mType == CSSPseudoClassType::nthOfType ||
+                   pseudo->mType == CSSPseudoClassType::nthLastOfType) {
+          mHasStructuralSelectors = true;
+        }
+      }
+    }
+    if (!keyed) {
+      mHasUniversal.AppendElement(entry);
+    }
+  }
+}
+
+static bool
+SelectorCouldMatchElement(nsCSSSelector* aSel, Element* aElem,
+                          nsCaseTreatment aCaseSensitive)
+{
+  if (aSel->mLowercaseTag) {
+    nsIAtom* name = aElem->NodeInfo()->NameAtom();
+    if (name != aSel->mLowercaseTag && name != aSel->mCasedTag) {
+      return false;
+    }
+  }
+  if (aSel->mIDList) {
+    nsIAtom* id = aElem->HasID() ? aElem->GetID() : nullptr;
+    if (!id) {
+      return false;
+    }
+    for (nsAtomList* idItem = aSel->mIDList; idItem; idItem = idItem->mNext) {
+      if (idItem->mAtom != id) {
+        return false;
+      }
+    }
+  }
+  if (aSel->mClassList) {
+    if (!aElem->MayHaveClass()) {
+      return false;
+    }
+    const nsAttrValue* classes = aElem->GetClasses();
+    if (!classes) {
+      return false;
+    }
+    for (nsAtomList* cls = aSel->mClassList; cls; cls = cls->mNext) {
+      if (!classes->Contains(cls->mAtom, aCaseSensitive)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static void
+AccumulateHasEntries(
+  const nsTArray<RuleCascadeData::HasInvalidationEntry>* aEntries,
+  Element* aElement,
+  nsCaseTreatment aCaseSensitive,
+  bool aIsTextChange,
+  EventStates aStateMask,
+  nsRestyleHint& aOutHint,
+  uint8_t& aOutDirections,
+  bool& aMatched,
+  nsTArray<nsCSSSelector*>* aOutAnchors,
+  bool* aOutAllAnchors)
+{
+  if (!aEntries) {
+    return;
+  }
+  for (const auto& entry : *aEntries) {
+    if (aIsTextChange && !entry.mNeedsTextChange && entry.mIsLocal) {
+      continue;
+    }
+    if (!aStateMask.IsEmpty()) {
+      if (entry.mStates.IsEmpty() ||
+          !entry.mStates.HasAtLeastOneOfStates(aStateMask)) {
+        continue;
+      }
+      if (entry.mStateSelector && aElement &&
+          !SelectorCouldMatchElement(entry.mStateSelector, aElement,
+                                     aCaseSensitive)) {
+        continue;
+      }
+    }
+    aMatched = true;
+    if (aOutAllAnchors && !*aOutAllAnchors) {
+      if (!entry.mAnchorSelector) {
+        *aOutAllAnchors = true;
+      } else if (aOutAnchors) {
+        aOutAnchors->AppendElement(entry.mAnchorSelector);
+      }
+    }
+    aOutHint = nsRestyleHint(aOutHint | entry.mRestyleHint);
+    switch (entry.mDirection) {
+      case RuleCascadeData::HasInvalidationDirection::Parent:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirParent;
+        break;
+      case RuleCascadeData::HasInvalidationDirection::Ancestor:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirAncestor;
+        break;
+      case RuleCascadeData::HasInvalidationDirection::PrevElementSibling:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirPrevElementSibling;
+        break;
+      case RuleCascadeData::HasInvalidationDirection::PrevSiblings:
+        aOutDirections |= nsIStyleRuleProcessor::eHasDirPrevSiblings;
+        break;
+    }
+  }
+}
+
+bool
+RuleCascadeData::HasDependentStyleForChange(nsINode* aNode,
+                                            EventStates aStateMask,
+                                            nsIAtom* aAttribute,
+                                            const nsAttrValue* aNewClasses,
+                                            bool aIsTextChange,
+                                            nsIContent* aChangedContent,
+                                            bool aFollowingSiblings,
+                                            bool aIsRemoval,
+                                            nsRestyleHint& aOutHint,
+                                            uint8_t& aOutDirections,
+                                            nsTArray<nsCSSSelector*>* aOutAnchors,
+                                            bool* aOutAllAnchors) const
+{
+  if (!mHasSelectors) {
+    return false;
+  }
+  Element* elem = aNode->IsElement() ? aNode->AsElement() : nullptr;
+  nsCaseTreatment caseSensitive = mQuirksMode ? eIgnoreCase : eCaseMatters;
+  bool matched = false;
+  if (aAttribute) {
+    AccumulateHasEntries(mHasByAttr.Get(aAttribute), elem, caseSensitive,
+                         aIsTextChange, EventStates(), aOutHint,
+                         aOutDirections, matched, aOutAnchors, aOutAllAnchors);
+    if (elem) {
+      if (aAttribute == nsGkAtoms::_class) {
+        if (elem->MayHaveClass()) {
+          const nsAttrValue* classes = elem->GetClasses();
+          if (classes) {
+            for (uint32_t i = 0; i < classes->GetAtomCount(); ++i) {
+              AccumulateHasEntries(mHasByClass.Get(classes->AtomAt(i)),
+                                   elem, caseSensitive, aIsTextChange,
+                                   EventStates(), aOutHint, aOutDirections,
+                                   matched, aOutAnchors, aOutAllAnchors);
+            }
+          }
+        }
+        if (aNewClasses) {
+          for (uint32_t i = 0; i < aNewClasses->GetAtomCount(); ++i) {
+            AccumulateHasEntries(mHasByClass.Get(aNewClasses->AtomAt(i)),
+                                 elem, caseSensitive, aIsTextChange,
+                                 EventStates(), aOutHint, aOutDirections,
+                                 matched, aOutAnchors, aOutAllAnchors);
+          }
+        }
+      } else if (aAttribute == nsGkAtoms::id && elem->HasID()) {
+        if (nsIAtom* id = elem->GetID()) {
+          AccumulateHasEntries(mHasByID.Get(id), elem, caseSensitive,
+                               aIsTextChange, EventStates(), aOutHint,
+                               aOutDirections, matched, aOutAnchors,
+                               aOutAllAnchors);
+        }
+      }
+      AccumulateHasEntries(mHasByTag.Get(elem->NodeInfo()->NameAtom()),
+                           elem, caseSensitive, aIsTextChange, EventStates(),
+                           aOutHint, aOutDirections, matched, aOutAnchors,
+                           aOutAllAnchors);
+    }
+  }
+  if (!aStateMask.IsEmpty()) {
+    AccumulateHasEntries(&mHasByState, elem, caseSensitive, aIsTextChange,
+                         aStateMask, aOutHint, aOutDirections, matched,
+                         aOutAnchors, aOutAllAnchors);
+  }
+  if (!aAttribute && aStateMask.IsEmpty()) {
+    if (aIsTextChange && !mHasEmptySelectors) {
+      return false;
+    }
+    if (aChangedContent && !aIsRemoval && !mHasEmptySelectors &&
+        !mHasStructuralSelectors && mHasUniversal.IsEmpty()) {
+      AutoTArray<nsIContent*, 32> stack;
+      if (aFollowingSiblings) {
+        for (nsIContent* sib = aChangedContent; sib;
+             sib = sib->GetNextSibling()) {
+          if (sib->IsElement()) {
+            stack.AppendElement(sib);
+          }
+        }
+      } else if (aChangedContent->IsElement()) {
+        stack.AppendElement(aChangedContent);
+      }
+      while (!stack.IsEmpty()) {
+        nsIContent* cur = stack.LastElement();
+        stack.RemoveElementAt(stack.Length() - 1);
+        Element* curElem = cur->AsElement();
+        AccumulateHasEntries(mHasByTag.Get(curElem->NodeInfo()->NameAtom()),
+                             curElem, caseSensitive, false, EventStates(),
+                             aOutHint, aOutDirections, matched, aOutAnchors,
+                             aOutAllAnchors);
+        if (curElem->HasID()) {
+          if (nsIAtom* id = curElem->GetID()) {
+            AccumulateHasEntries(mHasByID.Get(id), curElem, caseSensitive,
+                                 false, EventStates(), aOutHint,
+                                 aOutDirections, matched, aOutAnchors,
+                                 aOutAllAnchors);
+          }
+        }
+        if (curElem->MayHaveClass()) {
+          if (const nsAttrValue* classes = curElem->GetClasses()) {
+            for (uint32_t i = 0; i < classes->GetAtomCount(); ++i) {
+              AccumulateHasEntries(mHasByClass.Get(classes->AtomAt(i)),
+                                   curElem, caseSensitive, false,
+                                   EventStates(), aOutHint, aOutDirections,
+                                   matched, aOutAnchors, aOutAllAnchors);
+            }
+          }
+        }
+        uint32_t attrCount = curElem->GetAttrCount();
+        for (uint32_t i = 0; i < attrCount; ++i) {
+          const nsAttrName* attrName = curElem->GetAttrNameAt(i);
+          if (attrName) {
+            AccumulateHasEntries(mHasByAttr.Get(attrName->LocalName()),
+                                 curElem, caseSensitive, false,
+                                 EventStates(), aOutHint, aOutDirections,
+                                 matched, aOutAnchors, aOutAllAnchors);
+          }
+        }
+        for (nsIContent* child = curElem->GetFirstChild(); child;
+             child = child->GetNextSibling()) {
+          if (child->IsElement()) {
+            stack.AppendElement(child);
+          }
+        }
+      }
+      return matched;
+    }
+    // Structural DOM or text change: match all keyed entries conservatively
+    // since inserted/removed subtrees can contain any class, id, tag, or attr.
+    if (aOutAllAnchors) {
+      *aOutAllAnchors = true;
+    }
+    aOutHint = nsRestyleHint(aOutHint | eRestyle_Subtree);
+    aOutDirections |= nsIStyleRuleProcessor::eHasDirParent |
+                      nsIStyleRuleProcessor::eHasDirAncestor;
+    if (mHasSiblingSelectors) {
+      aOutHint = nsRestyleHint(aOutHint | eRestyle_LaterSiblings);
+      aOutDirections |= nsIStyleRuleProcessor::eHasDirPrevElementSibling |
+                        nsIStyleRuleProcessor::eHasDirPrevSiblings;
+    }
+    return true;
+  }
+  AccumulateHasEntries(&mHasUniversal, elem, caseSensitive, aIsTextChange,
+                       aStateMask, aOutHint, aOutDirections, matched,
+                       aOutAnchors, aOutAllAnchors);
+  return matched;
 }
 
 bool

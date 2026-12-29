@@ -257,6 +257,40 @@ nsCSSRuleProcessor::HasAttributeDependentStyle(
   return data.change;
 }
 
+bool
+nsCSSRuleProcessor::HasDependentStyleForChange(
+  nsPresContext* aPresContext,
+  nsINode* aNode,
+  EventStates aStateMask,
+  nsIAtom* aAttribute,
+  const nsAttrValue* aNewClasses,
+  bool aIsTextChange,
+  nsIContent* aChangedContent,
+  bool aFollowingSiblings,
+  bool aIsRemoval,
+  nsRestyleHint& aOutHint,
+  uint8_t& aOutDirections,
+  nsTArray<nsCSSSelector*>* aOutAnchors,
+  bool* aOutAllAnchors)
+{
+  bool matched = false;
+  if (RuleProcessorGroup* group = GetGroup(aPresContext)) {
+    for (nsCOMPtr<nsIStyleRuleProcessor> processor : group->mItems) {
+      if (processor->HasDependentStyleForChange(aPresContext, aNode,
+                                                aStateMask, aAttribute,
+                                                aNewClasses, aIsTextChange,
+                                                aChangedContent,
+                                                aFollowingSiblings,
+                                                aIsRemoval,
+                                                aOutHint, aOutDirections,
+                                                aOutAnchors, aOutAllAnchors)) {
+        matched = true;
+      }
+    }
+  }
+  return matched;
+}
+
 /* virtual */ bool
 nsCSSRuleProcessor::MediumFeaturesChanged(nsPresContext* aPresContext)
 {

@@ -80,6 +80,21 @@ public:
     AttributeRuleProcessorData* aData,
     mozilla::RestyleHintData& aRestyleHintDataResult) override;
 
+  virtual bool HasDependentStyleForChange(
+    nsPresContext* aPresContext,
+    nsINode* aNode,
+    mozilla::EventStates aStateMask,
+    nsIAtom* aAttribute,
+    const nsAttrValue* aNewClasses,
+    bool aIsTextChange,
+    nsIContent* aChangedContent,
+    bool aFollowingSiblings,
+    bool aIsRemoval,
+    nsRestyleHint& aOutHint,
+    uint8_t& aOutDirections,
+    nsTArray<nsCSSSelector*>* aOutAnchors = nullptr,
+    bool* aOutAllAnchors = nullptr) override;
+
   virtual bool MediumFeaturesChanged(nsPresContext* aPresContext) override;
 
   virtual nsTArray<nsCOMPtr<nsIStyleRuleProcessor>>* GetChildRuleProcessors()

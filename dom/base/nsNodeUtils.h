@@ -118,6 +118,15 @@ public:
                               nsIContent* aChild,
                               int32_t aIndexInContainer);
   /**
+   * Send ContentWillBeRemoved notifications to nsIMutationObservers
+   * @see nsIMutationObserver::ContentWillBeRemoved
+   */
+  static void ContentWillBeRemoved(nsINode* aContainer,
+                                   nsIContent* aChild,
+                                   int32_t aIndexInContainer,
+                                   nsIContent* aPreviousSibling);
+
+  /**
    * Send ContentRemoved notifications to nsIMutationObservers
    * @param aContainer        Node from which child was removed
    * @param aChild            Removed child
