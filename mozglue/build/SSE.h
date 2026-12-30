@@ -166,20 +166,6 @@
   #define MOZILLA_PRESUME_SSE2
 #endif
 
-#elif defined(__SUNPRO_CC) && (defined(__i386) || defined(__x86_64__))
-// Sun Studio on x86 or amd64
-
-#define MOZILLA_SSE_HAVE_CPUID_DETECTION
-
-#if defined(__x86_64__)
-  // MMX is always available on AMD64.
-  #define MOZILLA_PRESUME_MMX
-  // SSE is always available on AMD64.
-  #define MOZILLA_PRESUME_SSE
-  // SSE2 is always available on AMD64.
-  #define MOZILLA_PRESUME_SSE2
-#endif
-
 #endif
 
 namespace mozilla {

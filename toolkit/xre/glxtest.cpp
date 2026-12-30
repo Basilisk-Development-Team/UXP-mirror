@@ -32,10 +32,6 @@
 #include <glib.h>
 #endif
 
-#ifdef __SUNPRO_CC
-#include <stdio.h>
-#endif
-
 #include "X11/Xlib.h"
 #include "X11/Xutil.h"
 

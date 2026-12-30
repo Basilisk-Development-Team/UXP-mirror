@@ -71,63 +71,6 @@ has_cpuid_bits(unsigned int level, CPUIDRegister reg, unsigned int bits)
 static uint64_t xgetbv(uint32_t xcr) { return _xgetbv(xcr); }
 #endif
 
-#elif (defined(__GNUC__) || defined(__SUNPRO_CC)) && (defined(__i386) || defined(__x86_64__))
-
-enum CPUIDRegister { eax = 0, ebx = 1, ecx = 2, edx = 3 };
-
-#ifdef __i386
-static void
-moz_cpuid(int CPUInfo[4], int InfoType)
-{
-  asm (
-    "xchg %esi, %ebx\n"
-    "xor %ecx, %ecx\n" // ecx is the sub-leaf (we only ever need 0)
-    "cpuid\n"
-    "movl %eax, (%edi)\n"
-    "movl %ebx, 4(%edi)\n"
-    "movl %ecx, 8(%edi)\n"
-    "movl %edx, 12(%edi)\n"
-    "xchg %esi, %ebx\n"
-    :
-    : "a"(InfoType), // %eax
-      "D"(CPUInfo) // %edi
-    : "%ecx", "%edx", "%esi"
-  );
-}
-#else
-static void
-moz_cpuid(int CPUInfo[4], int InfoType)
-{
-  asm (
-    "xchg %rsi, %rbx\n"
-    "xor %ecx, %ecx\n" // ecx is the sub-leaf (we only ever need 0)
-    "cpuid\n"
-    "movl %eax, (%rdi)\n"
-    "movl %ebx, 4(%rdi)\n"
-    "movl %ecx, 8(%rdi)\n"
-    "movl %edx, 12(%rdi)\n"
-    "xchg %rsi, %rbx\n"
-    :
-    : "a"(InfoType), // %eax
-      "D"(CPUInfo) // %rdi
-    : "%ecx", "%edx", "%rsi"
-  );
-}
-#endif
-
-static bool
-has_cpuid_bits(unsigned int level, CPUIDRegister reg, unsigned int bits)
-{
-  // Check that the level in question is supported.
-  volatile int regs[4];
-  moz_cpuid((int *)regs, level & 0x80000000u);
-  if (unsigned(regs[0]) < level)
-    return false;
-
-  moz_cpuid((int *)regs, level);
-  return (unsigned(regs[reg]) & bits) == bits;
-}
-
 #endif // end CPUID declarations
 
 } // namespace

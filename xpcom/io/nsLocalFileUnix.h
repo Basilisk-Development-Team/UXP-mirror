@@ -28,9 +28,6 @@
  *  we need these for statfs()
  */
 #ifdef HAVE_SYS_STATVFS_H
-  #if defined(__osf__) && defined(__DECCXX)
-    extern "C" int statvfs(const char *, struct statvfs *);
-  #endif
   #include <sys/statvfs.h>
 #endif
 
@@ -47,10 +44,10 @@
   #include <sys/mount.h>
 #endif
 
-#if defined(HAVE_STATVFS64) && (!defined(LINUX) && !defined(__osf__))
+#if defined(HAVE_STATVFS64) && !defined(LINUX)
   #define STATFS statvfs64
   #define F_BSIZE f_frsize
-#elif defined(HAVE_STATVFS) && (!defined(LINUX) && !defined(__osf__))
+#elif defined(HAVE_STATVFS) && !defined(LINUX)
   #define STATFS statvfs
   #define F_BSIZE f_frsize
 #elif defined(HAVE_STATFS64)

@@ -304,11 +304,7 @@ private:
     nsresult ResetPACThread();
     nsresult ReloadNetworkPAC();
 
-public:
-    // The Sun Forte compiler and others implement older versions of the
-    // C++ standard's rules on access and nested classes.  These structs
-    // need to be public in order to deal with those compilers.
-
+protected:
     struct HostInfoIP {
         uint16_t   family;
         uint16_t   mask_len;
@@ -319,8 +315,6 @@ public:
         char    *host;
         uint32_t host_len;
     };
-
-protected:
 
     // simplified array of filters defined by this struct
     struct HostInfo {

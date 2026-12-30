@@ -2780,7 +2780,7 @@ date_toLocaleFormat_impl(JSContext* cx, const CallArgs& args)
          * with msvc; '%#c' requests that a full year be used in the result string.
          */
         static const char format[] =
-#if defined(_WIN32) && !defined(__MWERKS__)
+#if defined(_WIN32)
                                        "%#c"
 #else
                                        "%c"

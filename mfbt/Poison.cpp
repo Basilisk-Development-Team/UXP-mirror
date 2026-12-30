@@ -13,7 +13,7 @@
 #include "mozilla/Assertions.h"
 #ifdef _WIN32
 # include <windows.h>
-#elif !defined(__OS2__)
+#else
 # include <unistd.h>
 # include <sys/mman.h>
 # ifndef MAP_ANON
@@ -71,38 +71,6 @@ GetDesiredRegionSize()
   SYSTEM_INFO sinfo;
   GetSystemInfo(&sinfo);
   return sinfo.dwAllocationGranularity;
-}
-
-#define RESERVE_FAILED 0
-
-#elif defined(__OS2__)
-static void*
-ReserveRegion(uintptr_t aRegion, uintptr_t aSize)
-{
-  // OS/2 doesn't support allocation at an arbitrary address,
-  // so return an address that is known to be invalid.
-  return (void*)0xFFFD0000;
-}
-
-static void
-ReleaseRegion(void* aRegion, uintptr_t aSize)
-{
-  return;
-}
-
-static bool
-ProbeRegion(uintptr_t aRegion, uintptr_t aSize)
-{
-  // There's no reliable way to probe an address in the system
-  // arena other than by touching it and seeing if a trap occurs.
-  return false;
-}
-
-static uintptr_t
-GetDesiredRegionSize()
-{
-  // Page size is fixed at 4k.
-  return 0x1000;
 }
 
 #define RESERVE_FAILED 0

@@ -836,13 +836,11 @@ class nsLineList_iterator {
       return static_cast<const_pointer>(mCurrent);
     }
 
-#ifndef __MWERKS__
     operator const_pointer() const
     {
       MOZ_ASSERT(mCurrent != mListLink, "running past end");
       return static_cast<const_pointer>(mCurrent);
     }
-#endif /* !__MWERKS__ */
 
     iterator_self_type next()
     {
@@ -1013,13 +1011,11 @@ class nsLineList_reverse_iterator {
       return static_cast<const_pointer>(mCurrent);
     }
 
-#ifndef __MWERKS__
     operator const_pointer() const
     {
       MOZ_ASSERT(mCurrent != mListLink, "running past end");
       return static_cast<const_pointer>(mCurrent);
     }
-#endif /* !__MWERKS__ */
 
     bool operator==(const iterator_self_type& aOther) const
     {
@@ -1153,13 +1149,11 @@ class nsLineList_const_iterator {
       return static_cast<const_pointer>(mCurrent);
     }
 
-#ifndef __MWERKS__
     operator const_pointer() const
     {
       MOZ_ASSERT(mCurrent != mListLink, "running past end");
       return static_cast<const_pointer>(mCurrent);
     }
-#endif /* !__MWERKS__ */
 
     const iterator_self_type next() const
     {
@@ -1305,13 +1299,11 @@ class nsLineList_const_reverse_iterator {
       return static_cast<const_pointer>(mCurrent);
     }
 
-#ifndef __MWERKS__
     operator const_pointer() const
     {
       MOZ_ASSERT(mCurrent != mListLink, "running past end");
       return static_cast<const_pointer>(mCurrent);
     }
-#endif /* !__MWERKS__ */
 
     bool operator==(const iterator_self_type& aOther) const
     {

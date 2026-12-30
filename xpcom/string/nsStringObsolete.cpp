@@ -243,11 +243,7 @@ RFindChar2(const char16_t* aDest,uint32_t aDestLength,int32_t anOffset,const cha
  * @param   aIgnoreCase tells us whether to use a case-sensitive comparison
  * @return  -1,0,1 depending on <,==,>
  */
-static
-#ifdef __SUNPRO_CC
-inline
-#endif /* __SUNPRO_CC */
-int32_t
+static int32_t
 Compare1To1(const char* aStr1,const char* aStr2,uint32_t aCount,bool aIgnoreCase) {
   int32_t result=0;
   if(aIgnoreCase)
@@ -273,11 +269,7 @@ Compare1To1(const char* aStr1,const char* aStr2,uint32_t aCount,bool aIgnoreCase
  * @param   aIgnoreCase tells us whether to use a case-sensitive comparison
  * @return  -1,0,1 depending on <,==,>
  */
-static
-#ifdef __SUNPRO_CC
-inline
-#endif /* __SUNPRO_CC */
-int32_t
+static int32_t
 Compare2To2(const char16_t* aStr1,const char16_t* aStr2,uint32_t aCount){
   int32_t result;
 
@@ -313,11 +305,7 @@ Compare2To2(const char16_t* aStr1,const char16_t* aStr2,uint32_t aCount){
  * @param   aIgnoreCase tells us whether to use a case-sensitive comparison
  * @return  -1,0,1 depending on <,==,>
  */
-static
-#ifdef __SUNPRO_CC
-inline
-#endif /* __SUNPRO_CC */
-int32_t
+static int32_t
 Compare2To1(const char16_t* aStr1,const char* aStr2,uint32_t aCount,bool aIgnoreCase){
   const char16_t* s1 = aStr1;
   const char *s2 = aStr2;
@@ -543,10 +531,7 @@ static const char* kWhitespace="\f\t\r\n ";
 
 // This function is used to implement FindCharInSet and friends
 template <class CharT>
-#ifndef __SUNPRO_CC
-static
-#endif /* !__SUNPRO_CC */
-CharT
+static CharT
 GetFindInSetFilter( const CharT* set)
 {
   CharT filter = ~CharT(0); // All bits set
@@ -662,10 +647,7 @@ struct nsBufferRoutines<char16_t>
 //-----------------------------------------------------------------------------
 
 template <class L, class R>
-#ifndef __SUNPRO_CC
-static
-#endif /* !__SUNPRO_CC */
-int32_t
+static int32_t
 FindSubstring( const L* big, uint32_t bigLen,
                const R* little, uint32_t littleLen,
                bool ignoreCase )
@@ -684,10 +666,7 @@ FindSubstring( const L* big, uint32_t bigLen,
 }
 
 template <class L, class R>
-#ifndef __SUNPRO_CC
-static
-#endif /* !__SUNPRO_CC */
-int32_t
+static int32_t
 RFindSubstring( const L* big, uint32_t bigLen,
                 const R* little, uint32_t littleLen,
                 bool ignoreCase )
@@ -708,10 +687,7 @@ RFindSubstring( const L* big, uint32_t bigLen,
 }
 
 template <class CharT, class SetCharT>
-#ifndef __SUNPRO_CC
-static
-#endif /* !__SUNPRO_CC */
-int32_t
+static int32_t
 FindCharInSet( const CharT* data, uint32_t dataLen, const SetCharT* set )
 {
   CharT filter = nsBufferRoutines<CharT>::get_find_in_set_filter(set);
@@ -738,10 +714,7 @@ FindCharInSet( const CharT* data, uint32_t dataLen, const SetCharT* set )
 }
 
 template <class CharT, class SetCharT>
-#ifndef __SUNPRO_CC
-static
-#endif /* !__SUNPRO_CC */
-int32_t
+static int32_t
 RFindCharInSet( const CharT* data, uint32_t dataLen, const SetCharT* set )
 {
   CharT filter = nsBufferRoutines<CharT>::get_find_in_set_filter(set);
