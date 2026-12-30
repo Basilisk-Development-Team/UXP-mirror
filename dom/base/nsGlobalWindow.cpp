@@ -11883,7 +11883,9 @@ nsGlobalWindow::Observe(nsISupports* aSubject, const char* aTopic,
     // to dispatch clones rather than the original event.
     ErrorResult error;
     RefPtr<StorageEvent> newEvent = CloneStorageEvent(eventType, event, error);
-    if (error.Failed()) {
+    if (error.Failed() || !newEvent) {
+      // There is no event and no error if DOM storage was disabled in the
+      // meantime.
       return error.StealNSResult();
     }
 
