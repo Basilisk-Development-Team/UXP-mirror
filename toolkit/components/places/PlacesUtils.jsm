@@ -3225,7 +3225,7 @@ PlacesRemoveItemTransaction.prototype = {
         PlacesUtils.bookmarks.setKeywordForBookmark(this.item.id,
                                                     this.item.keyword);
         if (this.item.postData) {
-          PlacesUtils.bookmarks.setPostDataForBookmark(this.item.id);
+          PlacesUtils.setPostDataForBookmark(this.item.id, this.item.postData);
         }
       }
     }
