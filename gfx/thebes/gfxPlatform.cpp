@@ -589,6 +589,10 @@ gfxPlatform::Init()
     GLContext::StaticInit();
 #endif
 
+#ifdef MOZ_X11
+    GLContextProviderX11::Init();
+#endif
+
     InitLayersIPC();
 
     gPlatform->PopulateScreenInfo();

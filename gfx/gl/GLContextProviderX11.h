@@ -45,6 +45,9 @@ public:
     GetGlobalContext();
 
     static void
+    Init();
+
+    static void
     Shutdown();
 };
 
