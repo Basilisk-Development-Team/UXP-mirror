@@ -88,9 +88,6 @@ namespace {
 const wchar_t kOldWndProcProp[] = L"MozillaIPCOldWndProc";
 const wchar_t k3rdPartyWindowProp[] = L"Mozilla3rdPartyWindow";
 
-// This isn't defined before Windows XP.
-enum { WM_XP_THEMECHANGED = 0x031A };
-
 char16_t gAppMessageWindowName[256] = { 0 };
 int32_t gAppMessageWindowNameLength = 0;
 
@@ -297,7 +294,7 @@ ProcessOrDeferMessage(HWND hwnd,
     case WM_SYSCOMMAND:
     case WM_DISPLAYCHANGE:
     case WM_SHOWWINDOW: // Intentional fall-through.
-    case WM_XP_THEMECHANGED: {
+    case WM_THEMECHANGED: {
       deferred = new DeferredSendMessage(hwnd, uMsg, wParam, lParam);
       break;
     }
@@ -646,7 +643,7 @@ UnhookNeuteredWindows()
 
 // This timeout stuff assumes a sane value of mTimeoutMs (less than the overflow
 // value for GetTickCount(), which is something like 50 days). It uses the
-// cheapest (and least accurate) method supported by Windows 2000.
+// cheapest (and least accurate) method.
 
 struct TimeoutData
 {

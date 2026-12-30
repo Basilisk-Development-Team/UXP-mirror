@@ -67,19 +67,6 @@ using namespace mozilla;
             return NS_ERROR_NOT_INITIALIZED;    \
     PR_END_MACRO
 
-// CopyFileEx only supports unbuffered I/O in Windows Vista and above
-#ifndef COPY_FILE_NO_BUFFERING
-#define COPY_FILE_NO_BUFFERING 0x00001000
-#endif
-
-#ifndef FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
-#define FILE_ATTRIBUTE_NOT_CONTENT_INDEXED  0x00002000
-#endif
-
-#ifndef DRIVE_REMOTE
-#define DRIVE_REMOTE 4
-#endif
-
 static HWND
 GetMostRecentNavigatorHWND()
 {
@@ -540,9 +527,8 @@ struct PRFilePrivate
 //-----------------------------------------------------------------------------
 // Six static methods defined below (OpenFile,  FileTimeToPRTime, GetFileInfo,
 // OpenDir, CloseDir, ReadDir) should go away once the corresponding
-// UTF-16 APIs are implemented on all the supported platforms (or at least
-// Windows 9x/ME) in NSPR. Currently, they're only implemented on
-// Windows NT4 or later. (bug 330665)
+// UTF-16 APIs are implemented on all the supported platforms in NSPR.
+// Currently, they're only implemented on Windows. (bug 330665)
 //-----------------------------------------------------------------------------
 
 // copied from nsprpub/pr/src/{io/prfile.c | md/windows/w95io.c} :
@@ -1629,8 +1615,7 @@ nsLocalFile::Normalize()
   //  ".."    up a directory
   //  "..."   remove from path (any number of dots > 2)
   //
-  // The last form is something that Windows 95 and 98 supported and
-  // is a shortcut for changing up multiple directories. We ignore this form.
+  // The last form is ignored: it doesn't change up multiple directories.
   int32_t len, begin, end = rootIdx;
   while (end < (int32_t)path.Length()) {
     // find the current segment (text between the backslashes) to
@@ -1964,9 +1949,8 @@ nsLocalFile::CopySingleFile(nsIFile* aSourceFile, nsIFile* aDestParent,
 
   // Pass the flag COPY_FILE_NO_BUFFERING to CopyFileEx as we may be copying
   // to a SMBV2 remote drive. Without this parameter subsequent append mode
-  // file writes can cause the resultant file to become corrupt. We only need to do
-  // this if the major version of Windows is > 5(Only Windows Vista and above
-  // can support SMBV2).  With a 7200RPM hard drive:
+  // file writes can cause the resultant file to become corrupt.
+  // With a 7200RPM hard drive:
   // Copying a 1KB file with COPY_FILE_NO_BUFFERING takes about 30-60ms.
   // Copying a 1KB file without COPY_FILE_NO_BUFFERING takes < 1ms.
   // So we only use COPY_FILE_NO_BUFFERING when we have a remote drive.

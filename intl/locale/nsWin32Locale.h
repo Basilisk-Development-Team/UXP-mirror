@@ -18,15 +18,6 @@ public:
 private:
   // Static class - Don't allow instantiation.
   nsWin32Locale(void) {}
-
-  typedef LCID (WINAPI*LocaleNameToLCIDPtr)(LPCWSTR lpName, DWORD dwFlags);
-  typedef int (WINAPI*LCIDToLocaleNamePtr)(LCID Locale, LPWSTR lpName,
-                                           int cchName, DWORD dwFlags);
-
-  static LocaleNameToLCIDPtr localeNameToLCID;
-  static LCIDToLocaleNamePtr lcidToLocaleName;
-
-  static void initFunctionPointers ();
 };
 
 #endif
