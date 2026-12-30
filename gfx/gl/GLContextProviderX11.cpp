@@ -55,24 +55,6 @@ ParseProviderSelection(const char* aValue)
 static X11ProviderSelection
 GetProviderSelection()
 {
-    const char* envValue = PR_GetEnv("MOZ_X11_GL_PROVIDER");
-    if (envValue && *envValue) {
-        return ParseProviderSelection(envValue);
-    }
-
-    if (NS_IsMainThread()) {
-        X11ProviderSelection selection = X11ProviderSelection::Auto;
-        nsAdoptingCString prefValue =
-            Preferences::GetCString("gfx.x11.gl-provider");
-        if (prefValue && !prefValue.IsEmpty()) {
-            selection = ParseProviderSelection(prefValue.get());
-        }
-        StaticMutexAutoLock lock(sProviderMutex);
-        sCachedProviderSelection = selection;
-        return selection;
-    }
-
-    StaticMutexAutoLock lock(sProviderMutex);
     return sCachedProviderSelection;
 }
 
@@ -252,6 +234,27 @@ GLContextProviderX11::GetGlobalContext()
     }
 
     return GLContextProviderGLX::GetGlobalContext();
+}
+
+void
+GLContextProviderX11::Init()
+{
+    MOZ_ASSERT(NS_IsMainThread());
+
+    const char* envValue = PR_GetEnv("MOZ_X11_GL_PROVIDER");
+    if (envValue && *envValue) {
+        sCachedProviderSelection = ParseProviderSelection(envValue);
+        return;
+    }
+
+    X11ProviderSelection selection = X11ProviderSelection::Auto;
+    nsAdoptingCString prefValue =
+        Preferences::GetCString("gfx.x11.gl-provider");
+    if (prefValue && !prefValue.IsEmpty()) {
+        selection = ParseProviderSelection(prefValue.get());
+    }
+
+    sCachedProviderSelection = selection;
 }
 
 void
