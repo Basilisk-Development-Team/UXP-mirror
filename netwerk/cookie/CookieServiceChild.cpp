@@ -151,7 +151,7 @@ CookieServiceChild::SetCookieStringInternal(nsIURI *aHostURI,
   NS_ENSURE_ARG(aHostURI);
   NS_ENSURE_ARG_POINTER(aCookieString);
 
-  nsCOMPtr<nsILoadInfo> loadInfo = aChannel->GetLoadInfo();
+  nsCOMPtr<nsILoadInfo> loadInfo = aChannel ? aChannel->GetLoadInfo() : nullptr;
 
   // Fast past: don't bother sending IPC messages about nullprincipal'd
   // documents.
@@ -167,7 +167,7 @@ CookieServiceChild::SetCookieStringInternal(nsIURI *aHostURI,
 
   // include sub-document navigations from cross-site to same-site
   // wrt top-level in our check for thirdparty-ness
-  if (!isForeign &&
+  if (!isForeign && loadInfo &&
       loadInfo->GetExternalContentPolicyType() == nsIContentPolicy::TYPE_SUBDOCUMENT) {
     bool triggeringPrincipalIsThirdParty = false;
     nsCOMPtr<nsIURI> trigURI;
@@ -187,11 +187,8 @@ CookieServiceChild::SetCookieStringInternal(nsIURI *aHostURI,
   SerializeURI(aHostURI, uriParams);
 
   mozilla::NeckoOriginAttributes attrs;
-  if (aChannel) {
-    nsCOMPtr<nsILoadInfo> loadInfo = aChannel->GetLoadInfo();
-    if (loadInfo) {
-      attrs = loadInfo->GetOriginAttributes();
-    }
+  if (loadInfo) {
+    attrs = loadInfo->GetOriginAttributes();
   }
 
   // Synchronously call the parent.
