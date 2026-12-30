@@ -2078,6 +2078,28 @@ static void SetGradientCoord(const nsCSSValue& aValue, nsPresContext* aPresConte
   }
 }
 
+// An angle has no unit of its own inside a calculation, so a calc() angle has
+// to be folded where the leaves can still be read in their own units.
+struct AngleCalcOps : public css::CSSValueInputCalcOps,
+                      public css::BasicFloatCalcOps
+{
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    return ComputeCalc(aValue, *this);
+  }
+
+  float ComputeLeafValue(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    if (aValue.IsAngularUnit()) {
+      return float(aValue.GetAngleValueInRadians() * (180.0 / M_PI));
+    }
+    return 0.0f;
+  }
+};
+
 static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
                         nsStyleContext* aContext, nsStyleGradient& aResult,
                         RuleNodeCacheConditions& aConditions)
@@ -2101,7 +2123,7 @@ static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
       aResult.mShape = NS_STYLE_GRADIENT_SHAPE_CIRCULAR;
     }
     aResult.mSize = NS_STYLE_GRADIENT_SIZE_EXPLICIT_SIZE;
-  } else if (gradient->mIsRadial) {
+  } else if (gradient->IsRadial()) {
     if (gradient->GetRadialShape().GetUnit() == eCSSUnit_Enumerated) {
       aResult.mShape = gradient->GetRadialShape().GetIntValue();
     } else {
@@ -2116,6 +2138,13 @@ static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
                    "bad unit for radial shape");
       aResult.mSize = NS_STYLE_GRADIENT_SIZE_FARTHEST_CORNER;
     }
+  } else if (gradient->IsConic()) {
+    NS_ASSERTION(gradient->GetRadialShape().GetUnit() == eCSSUnit_None,
+                 "bad unit for conic shape");
+    NS_ASSERTION(gradient->GetRadialSize().GetUnit() == eCSSUnit_None,
+                 "bad unit for conic size");
+    aResult.mShape = NS_STYLE_GRADIENT_SHAPE_CONIC;
+    aResult.mSize = NS_STYLE_GRADIENT_SIZE_FARTHEST_CORNER;
   } else {
     NS_ASSERTION(gradient->GetRadialShape().GetUnit() == eCSSUnit_None,
                  "bad unit for linear shape");
@@ -2138,20 +2167,40 @@ static void SetGradient(const nsCSSValue& aValue, nsPresContext* aPresContext,
 
   // angle
   const nsStyleCoord dummyParentCoord;
-  if (!SetCoord(gradient->mAngle, aResult.mAngle, dummyParentCoord, SETCOORD_ANGLE,
-                aContext, aPresContext, aConditions)) {
+  if (gradient->mAngle.IsCalcUnit()) {
+    // A calc() angle carries no angular unit, so SETCOORD_ANGLE cannot store
+    // it. Fold it to degrees instead; NaN censors to zero, and an infinite
+    // angle cannot be resolved against a turn, so treat it as zero too.
+    AngleCalcOps ops;
+    float degrees = css::ComputeCalc(gradient->mAngle, ops);
+    if (!mozilla::IsFinite(degrees)) {
+      degrees = 0.0f;
+    } else {
+      degrees = std::fmod(degrees, 360.0f);
+      if (degrees < 0.0f) {
+        degrees += 360.0f;
+      }
+    }
+    aResult.mAngle.SetAngleValue(degrees, eStyleUnit_Degree);
+  } else if (!SetCoord(gradient->mAngle, aResult.mAngle, dummyParentCoord,
+                       SETCOORD_ANGLE, aContext, aPresContext, aConditions)) {
     NS_ASSERTION(gradient->mAngle.GetUnit() == eCSSUnit_None,
                  "bad unit for gradient angle");
     aResult.mAngle.SetNoneValue();
   }
 
-  // stops
+  // Conic gradient stops are angles around the arc, which only conic
+  // gradients may use.
+  int32_t locationFlags = SETCOORD_LPO | SETCOORD_STORE_CALC;
+  if (aResult.mShape == NS_STYLE_GRADIENT_SHAPE_CONIC) {
+    locationFlags |= SETCOORD_ANGLE;
+  }
   for (uint32_t i = 0; i < gradient->mStops.Length(); i++) {
     nsStyleGradientStop stop;
     const nsCSSValueGradientStop &valueStop = gradient->mStops[i];
 
     if (!SetCoord(valueStop.mLocation, stop.mLocation,
-                  nsStyleCoord(), SETCOORD_LPO | SETCOORD_STORE_CALC,
+                  nsStyleCoord(), locationFlags,
                   aContext, aPresContext, aConditions)) {
       NS_NOTREACHED("unexpected unit for gradient stop location");
     }
@@ -7942,6 +7991,115 @@ nsRuleNode::ComputeDisplayData(void* aStartStruct,
 
   default:
     MOZ_ASSERT(false, "unrecognized transform unit");
+  }
+
+  /* The individual transform properties.  These are stored the same way as
+   * 'transform', as a shared list holding a single transform function, and
+   * compose ahead of it.  eCSSUnit_Null must leave the inherited value in
+   * place. */
+  const nsCSSValue* rotateValue = aRuleData->ValueForRotate();
+  switch (rotateValue->GetUnit()) {
+  case eCSSUnit_Null:
+    break;
+
+  case eCSSUnit_Initial:
+  case eCSSUnit_Unset:
+  case eCSSUnit_Revert:
+  case eCSSUnit_None:
+    display->mSpecifiedRotate = nullptr;
+    break;
+
+  case eCSSUnit_Inherit:
+    display->mSpecifiedRotate = parentDisplay->mSpecifiedRotate;
+    conditions.SetUncacheable();
+    break;
+
+  case eCSSUnit_SharedList: {
+    nsCSSValueSharedList* list = rotateValue->GetSharedListValue();
+    nsCSSValueList* head = list->mHead;
+    MOZ_ASSERT(head, "rotate list must have at least one item");
+    // can get a _None in here from animation
+    if (head->mValue.GetUnit() == eCSSUnit_None) {
+      MOZ_ASSERT(head->mNext == nullptr, "none must be alone");
+      display->mSpecifiedRotate = nullptr;
+    } else {
+      display->mSpecifiedRotate = list;
+    }
+    break;
+  }
+
+  default:
+    MOZ_ASSERT(false, "unrecognized rotate unit");
+  }
+
+  const nsCSSValue* scaleValue = aRuleData->ValueForScale();
+  switch (scaleValue->GetUnit()) {
+  case eCSSUnit_Null:
+    break;
+
+  case eCSSUnit_Initial:
+  case eCSSUnit_Unset:
+  case eCSSUnit_Revert:
+  case eCSSUnit_None:
+    display->mSpecifiedScale = nullptr;
+    break;
+
+  case eCSSUnit_Inherit:
+    display->mSpecifiedScale = parentDisplay->mSpecifiedScale;
+    conditions.SetUncacheable();
+    break;
+
+  case eCSSUnit_SharedList: {
+    nsCSSValueSharedList* list = scaleValue->GetSharedListValue();
+    nsCSSValueList* head = list->mHead;
+    MOZ_ASSERT(head, "scale list must have at least one item");
+    // can get a _None in here from animation
+    if (head->mValue.GetUnit() == eCSSUnit_None) {
+      MOZ_ASSERT(head->mNext == nullptr, "none must be alone");
+      display->mSpecifiedScale = nullptr;
+    } else {
+      display->mSpecifiedScale = list;
+    }
+    break;
+  }
+
+  default:
+    MOZ_ASSERT(false, "unrecognized scale unit");
+  }
+
+  const nsCSSValue* translateValue = aRuleData->ValueForTranslate();
+  switch (translateValue->GetUnit()) {
+  case eCSSUnit_Null:
+    break;
+
+  case eCSSUnit_Initial:
+  case eCSSUnit_Unset:
+  case eCSSUnit_Revert:
+  case eCSSUnit_None:
+    display->mSpecifiedTranslate = nullptr;
+    break;
+
+  case eCSSUnit_Inherit:
+    display->mSpecifiedTranslate = parentDisplay->mSpecifiedTranslate;
+    conditions.SetUncacheable();
+    break;
+
+  case eCSSUnit_SharedList: {
+    nsCSSValueSharedList* list = translateValue->GetSharedListValue();
+    nsCSSValueList* head = list->mHead;
+    MOZ_ASSERT(head, "translate list must have at least one item");
+    // can get a _None in here from animation
+    if (head->mValue.GetUnit() == eCSSUnit_None) {
+      MOZ_ASSERT(head->mNext == nullptr, "none must be alone");
+      display->mSpecifiedTranslate = nullptr;
+    } else {
+      display->mSpecifiedTranslate = list;
+    }
+    break;
+  }
+
+  default:
+    MOZ_ASSERT(false, "unrecognized translate unit");
   }
 
   /* Convert the nsCSSValueList into a will-change bitfield for fast lookup */

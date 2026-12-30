@@ -165,6 +165,26 @@ namespace nsStyleTransformMatrix {
                            bool* aContains3dTransform);
 
   /**
+   * As ReadTransforms below, but also composes the individual transform
+   * properties.  Each of the three optional lists, when non-null, is applied
+   * before aTransformList, in the order translate, rotate, scale, as if it
+   * had been prepended to the transform list.
+   */
+  mozilla::gfx::Matrix4x4 ReadTransforms(const nsCSSValueList* aTranslateList,
+                                         const nsCSSValueList* aRotateList,
+                                         const nsCSSValueList* aScaleList,
+                                         const nsCSSValueList* aTransformList,
+                                         nsStyleContext* aContext,
+                                         nsPresContext* aPresContext,
+                                         mozilla::RuleNodeCacheConditions& aConditions,
+                                         TransformReferenceBox& aBounds,
+                                         float aAppUnitsPerMatrixUnit,
+                                         bool* aContains3dTransform);
+
+  /**
+   * Convenience overload for callers that have no individual transforms.
+   */
+  /**
    * Given an nsCSSValueList containing -moz-transform functions,
    * returns a matrix containing the value of those functions.
    *

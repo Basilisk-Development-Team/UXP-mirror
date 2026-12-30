@@ -428,6 +428,54 @@ GetCalcLengthTypedArithmeticExponent(const nsCSSValue& aValue,
 }
 
 static bool
+CalcHasPercentUnit(const nsCSSValue& aValue)
+{
+  if (aValue.GetUnit() == eCSSUnit_Percent) {
+    return true;
+  }
+  if (!aValue.IsCalcUnit()) {
+    return false;
+  }
+  const nsCSSValue::Array* array = aValue.GetArrayValue();
+  for (uint32_t i = 0; i < array->Count(); ++i) {
+    if (CalcHasPercentUnit(array->Item(i))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* scale takes <number> | <percentage>.  Lengths are in the mask so that the
+ * calc machinery can resolve them, but they must not be what the expression
+ * ends up being: the result has to be dimensionless.  sign() and friends
+ * contribute no dimension, so only a bare length, or a length that no
+ * percentage carries, is rejected. */
+static bool
+IsValidScaleComponent(const nsCSSValue& aValue)
+{
+  switch (aValue.GetUnit()) {
+    case eCSSUnit_Number:
+    case eCSSUnit_Percent:
+      return true;
+    default:
+      break;
+  }
+
+  if (!aValue.IsCalcUnit()) {
+    return false;
+  }
+
+  int32_t exponent;
+  if (!GetCalcLengthTypedArithmeticExponent(aValue, exponent)) {
+    return false;
+  }
+  if (exponent == 0) {
+    return true;
+  }
+  return exponent == 1 && CalcHasPercentUnit(aValue);
+}
+
+static bool
 NormalizeCalcForVariant(nsCSSValue& aValue,
                         uint32_t aPropertyVariantMask,
                         uint32_t aResultVariantMask,
@@ -440,6 +488,17 @@ NormalizeCalcForVariant(nsCSSValue& aValue,
   if (aResultVariantMask == VARIANT_NUMBER) {
     ReduceNumberCalcOps ops;
     float value = mozilla::css::ComputeCalc(aValue, ops);
+
+    // A calc() that reduced to a bare number in an angle position is the
+    // unitless-zero form, which the angle variants already accept for a bare
+    // token.  Give it an angular unit so the code that reads the computed
+    // value through GetAngleValueInRadians() sees an angle rather than a
+    // number it has no case for.
+    if ((aPropertyVariantMask & VARIANT_ANGLE) &&
+        !(aPropertyVariantMask & VARIANT_NUMBER)) {
+      aValue.SetFloatValue(value, eCSSUnit_Degree);
+      return true;
+    }
 
     if (aPropertyVariantMask & VARIANT_INTEGER) {
       int32_t intValue;
@@ -1805,10 +1864,10 @@ protected:
   bool ParseImageOrientation(nsCSSValue& aAngle);
   bool ParseImageRect(nsCSSValue& aImage);
   bool ParseElement(nsCSSValue& aValue);
-  bool ParseColorStop(nsCSSValueGradient* aGradient);
+  bool ParseColorStop(nsCSSValueGradient* aGradient, bool aAngular = false);
 
   enum GradientParsingFlags {
-    eGradient_Repeating    = 1 << 0, // repeating-{linear|radial}-gradient
+    eGradient_Repeating    = 1 << 0, // repeating-{linear|radial|conic}-gradient
     eGradient_MozLegacy    = 1 << 1, // -moz-{linear|radial}-gradient
     eGradient_WebkitLegacy = 1 << 2, // -webkit-{linear|radial}-gradient
 
@@ -1817,11 +1876,13 @@ protected:
   };
   bool ParseLinearGradient(nsCSSValue& aValue, uint8_t aFlags);
   bool ParseRadialGradient(nsCSSValue& aValue, uint8_t aFlags);
+  bool ParseConicGradient(nsCSSValue& aValue, uint8_t aFlags);
   CSSParseResult ParseGradientInterpolationMethod();
   bool IsLegacyGradientLine(const nsCSSTokenType& aType,
                             const nsString& aId);
   bool ParseGradientColorStops(nsCSSValueGradient* aGradient,
-                               nsCSSValue& aValue);
+                               nsCSSValue& aValue,
+                               bool aAngular = false);
 
   // For the ancient "-webkit-gradient(linear|radial, ...)" syntax:
   bool ParseWebkitGradientPointComponent(nsCSSValue& aComponent,
@@ -1858,7 +1919,20 @@ protected:
   // and replacing keywords with percentages
   bool ParsePositionValueForBasicShape(nsCSSValue& aOut);
 
+  /* Parses the 'rotate' property: none | <angle> | [ x | y | z |
+   * <number>{3} ] && <angle>.  The axis forms are stored as rotate3d(). */
+  bool ParseRotate(nsCSSPropertyID aProp);
 
+  /* Functions for parsing the individual transform properties (scale,
+   * translate).  Their values are bare and space-separated, and are stored as
+   * a synthesised transform-function array.  aFunction3D is substituted for
+   * aFunction when three components were parsed, so that the three-value forms
+   * map onto scale3d()/translate3d() rather than losing the z component. */
+  bool ParseIndividualTransform(nsCSSKeyword aFunction,
+                                nsCSSKeyword aFunction3D,
+                                const uint32_t aVariantMask[],
+                                uint16_t aMinElems, uint16_t aMaxElems,
+                                nsCSSPropertyID aProp);
   /* Functions for transform Parsing */
   bool ParseSingleTransform(bool aIsPrefixed, bool aDisallowRelativeValues,
                             nsCSSValue& aValue);
@@ -10463,6 +10537,12 @@ CSSParserImpl::ParseVariant(nsCSSValue& aValue,
       }
       return CSSParseResult::Ok;
     }
+    if (tmp.LowerCaseEqualsLiteral("conic-gradient")) {
+      if (!ParseConicGradient(aValue, gradientFlags)) {
+        return CSSParseResult::Error;
+      }
+      return CSSParseResult::Ok;
+    }
     if ((gradientFlags == eGradient_WebkitLegacy) &&
         tmp.LowerCaseEqualsLiteral("gradient")) {
       // Note: we check gradientFlags using '==' to select *exactly*
@@ -12770,9 +12850,11 @@ CSSParserImpl::ParsePlaceSelf()
 
 // <color-stop> : <color> [ <percentage> | <length> ]? [ <percentage> | <length> ]?
 bool
-CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient)
+CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient, bool aAngular)
 {
   nsCSSValueGradientStop* stop = aGradient->mStops.AppendElement();
+  const uint32_t locationMask =
+    VARIANT_LP | VARIANT_CALC | (aAngular ? VARIANT_ANGLE : 0);
   CSSParseResult result = ParseVariant(stop->mColor, VARIANT_COLOR, nullptr);
   if (result == CSSParseResult::Error) {
     return false;
@@ -12784,7 +12866,7 @@ CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient)
 
   // Stop positions do not have to fall between the starting-point and
   // ending-point, so we don't use ParseNonNegativeVariant.
-  result = ParseVariant(stop->mLocation, VARIANT_LP | VARIANT_CALC, nullptr);
+  result = ParseVariant(stop->mLocation, locationMask, nullptr);
   if (result == CSSParseResult::Error) {
     return false;
   } else if (result == CSSParseResult::NotFound) {
@@ -12801,7 +12883,7 @@ CSSParserImpl::ParseColorStop(nsCSSValueGradient* aGradient)
   // again, causing unnecessary array element juggling.
   // See issue #2720
   nsCSSValueGradientStop* stop2 = aGradient->mStops.AppendElement();
-  result = ParseVariant(stop2->mLocation, VARIANT_LP | VARIANT_CALC, nullptr);
+  result = ParseVariant(stop2->mLocation, locationMask, nullptr);
   if (result != CSSParseResult::NotFound) {
     if (result == CSSParseResult::Error) {
       // We didn't get a parseable stop, remove the additional stop again and throw.
@@ -12898,6 +12980,7 @@ IsBoxPositionStrictlyEdgeKeywords(nsCSSValuePair& aPosition)
 // <gradient>
 //    : linear-gradient( <linear-gradient-line>? <color-stops> ')'
 //    | radial-gradient( <radial-gradient-line>? <color-stops> ')'
+//    | conic-gradient( <conic-gradient-line>? <color-stops> ')'
 //
 // <linear-gradient-line> : [ to [left | right] || [top | bottom] ] ,
 //                        | <legacy-gradient-line>
@@ -12910,6 +12993,11 @@ IsBoxPositionStrictlyEdgeKeywords(nsCSSValuePair& aPosition)
 //
 // <legacy-gradient-line> : [ <position> || <angle>] ,
 //
+// <conic-gradient-line> : [ from <angle> ]? [ at <position> ]? ,
+//
+// There is no legacy gradient line for conic gradients; the header above is
+// used for every prefix, and `from` always precedes `at`.
+//
 // <legacy-shape-size> : [ <shape> || <legacy-size> ] ,
 // <legacy-size> : closest-side | closest-corner | farthest-side
 //               | farthest-corner | contain | cover
@@ -12920,7 +13008,8 @@ CSSParserImpl::ParseLinearGradient(nsCSSValue& aValue,
                                    uint8_t aFlags)
 {
   RefPtr<nsCSSValueGradient> cssGradient
-    = new nsCSSValueGradient(false, aFlags & eGradient_Repeating);
+    = new nsCSSValueGradient(nsCSSValueGradient::eGradientType_Linear,
+                             aFlags & eGradient_Repeating);
 
   if (!GetToken(true)) {
     return false;
@@ -13047,7 +13136,8 @@ CSSParserImpl::ParseRadialGradient(nsCSSValue& aValue,
                                    uint8_t aFlags)
 {
   RefPtr<nsCSSValueGradient> cssGradient
-    = new nsCSSValueGradient(true, aFlags & eGradient_Repeating);
+    = new nsCSSValueGradient(nsCSSValueGradient::eGradientType_Radial,
+                             aFlags & eGradient_Repeating);
 
   // [ <shape> || <size> ]
   bool haveShape =
@@ -13259,23 +13349,97 @@ CSSParserImpl::IsLegacyGradientLine(const nsCSSTokenType& aType,
 }
 
 bool
-CSSParserImpl::ParseGradientColorStops(nsCSSValueGradient* aGradient,
-                                       nsCSSValue& aValue)
+CSSParserImpl::ParseConicGradient(nsCSSValue& aValue,
+                                  uint8_t aFlags)
 {
-  // At least two color stops are required
-  if (!ParseColorStop(aGradient) ||
-      !ExpectSymbol(',', true) ||
-      !ParseColorStop(aGradient)) {
+  RefPtr<nsCSSValueGradient> cssGradient
+    = new nsCSSValueGradient(nsCSSValueGradient::eGradientType_Conic,
+                             aFlags & eGradient_Repeating);
+
+  // [ [ from <angle> ]? [ at <position> ]? ] || <color-interpolation-method>
+  // The clause is optional in its entirety, but if any of it is present the
+  // trailing comma is mandatory. The three parts may appear in any order.
+  bool haveFrom = false;
+  bool haveAt = false;
+  bool haveIn = false;
+  bool haveHeader = false;
+
+  for (;;) {
+    if (!GetToken(true)) {
+      return false;
+    }
+
+    if (mToken.mType != eCSSToken_Ident) {
+      break;
+    }
+
+    if (!haveFrom && mToken.mIdent.LowerCaseEqualsLiteral("from")) {
+      if (!ParseSingleTokenVariant(cssGradient->mAngle, VARIANT_ANGLE, nullptr)) {
+        SkipUntil(')');
+        return false;
+      }
+      haveFrom = true;
+    } else if (!haveAt && mToken.mIdent.LowerCaseEqualsLiteral("at")) {
+      // Unlike `to`, `at` does allow an explicit center.
+      if (!ParseBoxPositionValues(cssGradient->mBgPos, false)) {
+        SkipUntil(')');
+        return false;
+      }
+      haveAt = true;
+    } else if (!haveIn && mToken.mIdent.LowerCaseEqualsLiteral("in")) {
+      // The parser expects to read the `in` token itself.
+      UngetToken();
+      if (ParseGradientInterpolationMethod() == CSSParseResult::Error) {
+        SkipUntil(')');
+        return false;
+      }
+      haveIn = true;
+    } else {
+      break;
+    }
+    haveHeader = true;
+  }
+
+  if (haveHeader) {
+    if (mToken.mType != eCSSToken_Symbol || mToken.mSymbol != ',') {
+      SkipUntil(')');
+      return false;
+    }
+  } else {
+    // No header at all; the token we hold is the first color stop.
+    UngetToken();
+  }
+
+  return ParseGradientColorStops(cssGradient, aValue, /* aAngular */ true);
+}
+
+bool
+CSSParserImpl::ParseGradientColorStops(nsCSSValueGradient* aGradient,
+                                       nsCSSValue& aValue,
+                                       bool aAngular)
+{
+  if (!ParseColorStop(aGradient, aAngular)) {
     SkipUntil(')');
     return false;
   }
 
-  // Additional color stops
-  while (ExpectSymbol(',', true)) {
-    if (!ParseColorStop(aGradient)) {
+  if (ExpectSymbol(',', true)) {
+    // At least two color stops are required, except for conic gradients,
+    // which may specify only one.
+    if (!ParseColorStop(aGradient, aAngular)) {
       SkipUntil(')');
       return false;
     }
+    // Additional color stops
+    while (ExpectSymbol(',', true)) {
+      if (!ParseColorStop(aGradient, aAngular)) {
+        SkipUntil(')');
+        return false;
+      }
+    }
+  } else if (!aAngular) {
+    SkipUntil(')');
+    return false;
   }
 
   if (!ExpectSymbol(')', true)) {
@@ -13583,7 +13747,7 @@ CSSParserImpl::FinalizeLinearWebkitGradient(nsCSSValueGradient* aGradient,
                                             const nsCSSValuePair& aStartPoint,
                                             const nsCSSValuePair& aEndPoint)
 {
-  MOZ_ASSERT(!aGradient->mIsRadial, "passed-in gradient must be linear");
+  MOZ_ASSERT(aGradient->IsLinear(), "passed-in gradient must be linear");
 
   // If the start & end points have the same Y-coordinate, then we can treat
   // this as a horizontal gradient progressing towards the center of the left
@@ -13642,7 +13806,7 @@ CSSParserImpl::FinalizeRadialWebkitGradient(nsCSSValueGradient* aGradient,
                                             const float aFirstRadius,
                                             const float aSecondRadius)
 {
-  MOZ_ASSERT(aGradient->mIsRadial, "passed-in gradient must be radial");
+  MOZ_ASSERT(aGradient->IsRadial(), "passed-in gradient must be radial");
 
   // NOTE: -webkit-gradient(radial, ...) has *two arbitrary circles*, with the
   // gradient stretching between the circles' edges.  In contrast, the standard
@@ -13742,7 +13906,9 @@ CSSParserImpl::ParseWebkitGradient(nsCSSValue& aValue)
 
   // Construct a nsCSSValueGradient object, and parse color stops into it:
   RefPtr<nsCSSValueGradient> cssGradient =
-    new nsCSSValueGradient(isRadial, false /* aIsRepeating */);
+    new nsCSSValueGradient(isRadial ? nsCSSValueGradient::eGradientType_Radial
+                                    : nsCSSValueGradient::eGradientType_Linear,
+                           false /* aIsRepeating */);
 
   if (!ParseWebkitGradientColorStops(cssGradient) ||
       !ExpectSymbol(')', true)) {
@@ -14700,6 +14866,34 @@ CSSParserImpl::ParsePropertyByFunction(nsCSSPropertyID aPropID)
     return ParseTextEmphasis();
   case eCSSProperty_will_change:
     return ParseWillChange();
+  case eCSSProperty_rotate: {
+    return ParseRotate(eCSSProperty_rotate);
+  }
+  case eCSSProperty_scale: {
+      // VARIANT_CALC is the authorising bit: without it ParseVariant never
+      // enters the calc path and every calc() token is rejected outright,
+      // regardless of the base types allowed. VARIANT_LENGTH is what keeps
+      // typed length/percentage arithmetic inside calc() instead of letting
+      // it fold down to a bare number.
+      static const int32_t kScaleComponentMask =
+          VARIANT_NUMBER | VARIANT_PERCENT | VARIANT_LENGTH | VARIANT_CALC;
+    static const uint32_t kScaleMask[] = {
+      kScaleComponentMask,
+      kScaleComponentMask,
+      kScaleComponentMask
+    };
+    return ParseIndividualTransform(eCSSKeyword_scale, eCSSKeyword_scale3d,
+                                    kScaleMask, 1U, 3U, eCSSProperty_scale);
+  }
+  case eCSSProperty_translate: {
+    static const uint32_t kTranslateMask[] = {
+      VARIANT_LPCALC, VARIANT_LPCALC, VARIANT_LCALC
+    };
+    return ParseIndividualTransform(eCSSKeyword_translate,
+                                    eCSSKeyword_translate3d,
+                                    kTranslateMask, 1U, 3U,
+                                    eCSSProperty_translate);
+  }
   case eCSSProperty_transform:
     return ParseTransform(false);
   case eCSSProperty__moz_transform:
@@ -15185,20 +15379,26 @@ CSSParserImpl::IsFunctionTokenValidForImageLayerImage(
 
   return funcName.LowerCaseEqualsLiteral("linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("repeating-linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("repeating-radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("repeating-conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("-moz-conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-repeating-linear-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-repeating-radial-gradient") ||
+    funcName.LowerCaseEqualsLiteral("-moz-repeating-conic-gradient") ||
     funcName.LowerCaseEqualsLiteral("-moz-image-rect") ||
     funcName.LowerCaseEqualsLiteral("-moz-element") ||
     (sWebkitPrefixedAliasesEnabled &&
      (funcName.LowerCaseEqualsLiteral("-webkit-gradient") ||
       funcName.LowerCaseEqualsLiteral("-webkit-linear-gradient") ||
       funcName.LowerCaseEqualsLiteral("-webkit-radial-gradient") ||
+      funcName.LowerCaseEqualsLiteral("-webkit-conic-gradient") ||
       funcName.LowerCaseEqualsLiteral("-webkit-repeating-linear-gradient") ||
-      funcName.LowerCaseEqualsLiteral("-webkit-repeating-radial-gradient")));
+      funcName.LowerCaseEqualsLiteral("-webkit-repeating-radial-gradient") ||
+      funcName.LowerCaseEqualsLiteral("-webkit-repeating-conic-gradient")));
 }
 
 bool
@@ -16785,9 +16985,12 @@ CSSParserImpl::ParseCalcMultiplicativeExpression(nsCSSValue& aValue,
                !(variantMask & ~int32_t(VARIANT_NUMBER)),
                "ParseCalcTerm did not set variantMask appropriately");
 
-    if (variantMask & VARIANT_NUMBER) {
+    if ((variantMask & VARIANT_NUMBER) &&
+        storage->GetUnit() != eCSSUnit_Calc_Sign) {
       // Simplify the value immediately so we can check for division by
-      // zero.
+      // zero.  sign() is exempt: over a length expression it has no value
+      // until the lengths resolve, and ReduceNumberCalcOps would read each
+      // length as its raw float and collapse the term to 0.
       ReduceNumberCalcOps ops;
       float number = mozilla::css::ComputeCalc(*storage, ops);
       if (number == 0.0 && afterDivision)
@@ -19979,6 +20182,264 @@ CSSParserImpl::ParseSingleTransform(bool aIsPrefixed,
     return false;
 
   return ParseFunction(keyword, variantMask, 0, minElems, maxElems, aValue);
+}
+
+bool
+CSSParserImpl::ParseIndividualTransform(nsCSSKeyword aFunction,
+                                        nsCSSKeyword aFunction3D,
+                                        const uint32_t aVariantMask[],
+                                        uint16_t aMinElems,
+                                        uint16_t aMaxElems,
+                                        nsCSSPropertyID aProp)
+{
+  nsCSSValue value;
+
+  // A single transform function is accepted alongside the bare form, e.g.
+  // scale: scale(1.2, 1.5).  Peek first: the inherit/none probe below consumes
+  // a function token before reporting that it does not match.
+  if (!GetToken(true)) {
+    return false;
+  }
+  bool isFunction = mToken.mType == eCSSToken_Function;
+  // calc() and the math functions are component values, not transform
+  // functions, so they belong to the loop below.
+  bool isCalc = isFunction && IsCalcFunctionToken(mToken);
+  UngetToken();
+
+  if (isFunction && !isCalc) {
+    nsCSSValueSharedList* fnList = new nsCSSValueSharedList;
+    value.SetSharedListValue(fnList);
+    fnList->mHead = new nsCSSValueList;
+    if (!ParseSingleTransform(false, false, fnList->mHead->mValue) ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    AppendValue(aProp, value);
+    return true;
+  }
+
+  if (!ParseSingleTokenVariant(value, VARIANT_INHERIT | VARIANT_NONE,
+                               nullptr)) {
+    nsCSSValueSharedList* list = new nsCSSValueSharedList;
+    value.SetSharedListValue(list);
+    list->mHead = new nsCSSValueList;
+
+    AutoTArray<nsCSSValue, 3> args;
+    bool atEnd = false;
+    for (uint16_t index = 0; index < aMaxElems; ++index) {
+      nsCSSValue item;
+      if (ParseVariant(item, aVariantMask[index], nullptr) !=
+          CSSParseResult::Ok) {
+        return false;
+      }
+      // A bare length, or a calc() that ends up one, is not a scale factor.
+      if (aProp == eCSSProperty_scale && !IsValidScaleComponent(item)) {
+        return false;
+      }
+      args.AppendElement(item);
+      atEnd = CheckEndProperty();
+      if (atEnd) {
+        break;
+      }
+    }
+    if (args.Length() < aMinElems || !atEnd) {
+      return false;
+    }
+
+    // Three components can only be carried by the 3D form; the two- and
+    // one-component forms are handled by the shorthand expansion in
+    // AddTransformFunctions.
+    nsCSSKeyword keyword = args.Length() == 3 ? aFunction3D : aFunction;
+    RefPtr<nsCSSValue::Array> array =
+      list->mHead->mValue.InitFunction(keyword, args.Length());
+    for (uint32_t i = 0; i < args.Length(); ++i) {
+      array->Item(i + 1) = args[i];
+    }
+  }
+  AppendValue(aProp, value);
+  return true;
+}
+
+bool
+CSSParserImpl::ParseRotate(nsCSSPropertyID aProp)
+{
+  nsCSSValue value;
+
+  // rotate: rotate(45deg) / rotate3d(1, 1, 0, 45deg).  Peeked before the
+  // inherit/none probe, which consumes a function token.
+  if (!GetToken(true)) {
+    return false;
+  }
+  bool isFunction = mToken.mType == eCSSToken_Function;
+  // calc() and the math functions are an angle, not a transform function,
+  // so they belong to the value parsing below.
+  bool isCalc = isFunction && IsCalcFunctionToken(mToken);
+  UngetToken();
+
+  if (isFunction && !isCalc) {
+    nsCSSValueSharedList* fnList = new nsCSSValueSharedList;
+    value.SetSharedListValue(fnList);
+    fnList->mHead = new nsCSSValueList;
+    if (!ParseSingleTransform(false, false, fnList->mHead->mValue) ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    AppendValue(aProp, value);
+    return true;
+  }
+
+  // 'none', 'inherit', 'initial', 'unset' and 'revert' must be alone.
+  if (ParseSingleTokenVariant(value, VARIANT_INHERIT | VARIANT_NONE, nullptr)) {
+    AppendValue(aProp, value);
+    return true;
+  }
+
+  AutoTArray<nsCSSValue, 4> args;
+  nsCSSKeyword keyword = eCSSKeyword_rotate;
+
+  if (!GetToken(true)) {
+    return false;
+  }
+
+  // The first token decides the shape: an axis keyword, a non-zero number, or
+  // a unitless zero, which is both a valid angle and a valid axis component.
+  int32_t axis = -1;
+  bool numericAxis = false;
+  bool leadingZero = false;
+
+  if (mToken.mType == eCSSToken_Ident) {
+    if (mToken.mIdent.LowerCaseEqualsLiteral("x")) {
+      axis = 0;
+    } else if (mToken.mIdent.LowerCaseEqualsLiteral("y")) {
+      axis = 1;
+    } else if (mToken.mIdent.LowerCaseEqualsLiteral("z")) {
+      axis = 2;
+    } else {
+      return false;
+    }
+  } else if (mToken.mType == eCSSToken_Number) {
+    if (mToken.mNumber != 0.0f) {
+      // rotate: <number>{3} <angle>; the first component is already read.
+      nsCSSValue component;
+      component.SetFloatValue(mToken.mNumber, eCSSUnit_Number);
+      args.AppendElement(component);
+      numericAxis = true;
+    } else {
+      leadingZero = true;
+    }
+  }
+
+  if (axis >= 0) {
+    // rotate: <x|y|z> <angle>
+    for (int32_t i = 0; i < 3; ++i) {
+      nsCSSValue component;
+      component.SetFloatValue(i == axis ? 1.0f : 0.0f, eCSSUnit_Number);
+      args.AppendElement(component);
+    }
+    nsCSSValue angle;
+    if (ParseVariant(angle, VARIANT_ANGLE_OR_ZERO, nullptr) !=
+          CSSParseResult::Ok ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    args.AppendElement(angle);
+    keyword = eCSSKeyword_rotate3d;
+  } else if (leadingZero) {
+    float zero = mToken.mNumber;
+    if (CheckEndProperty()) {
+      // rotate: 0
+      nsCSSValue angle;
+      angle.SetFloatValue(zero, eCSSUnit_Degree);
+      args.AppendElement(angle);
+    } else {
+      // rotate: 0 <number> <number> <angle>
+      nsCSSValue component;
+      component.SetFloatValue(zero, eCSSUnit_Number);
+      args.AppendElement(component);
+      numericAxis = true;
+    }
+  }
+
+  if (numericAxis) {
+    // rotate: <number>{3} <angle>
+    for (uint32_t i = args.Length(); i < 3; ++i) {
+      nsCSSValue component;
+      if (ParseVariant(component, VARIANT_NUMBER, nullptr) !=
+          CSSParseResult::Ok) {
+        return false;
+      }
+      args.AppendElement(component);
+    }
+    nsCSSValue angle;
+    if (ParseVariant(angle, VARIANT_ANGLE_OR_ZERO, nullptr) !=
+          CSSParseResult::Ok ||
+        !CheckEndProperty()) {
+      return false;
+    }
+    args.AppendElement(angle);
+    keyword = eCSSKeyword_rotate3d;
+  } else if (axis < 0 && !leadingZero) {
+    // rotate: <angle>
+    UngetToken();
+    nsCSSValue angle;
+    if (ParseVariant(angle, VARIANT_ANGLE_OR_ZERO, nullptr) !=
+          CSSParseResult::Ok) {
+      return false;
+    }
+    args.AppendElement(angle);
+
+    if (!CheckEndProperty()) {
+      // The axis may follow the angle, but the function array needs it first.
+      nsCSSValue axisValues[3];
+      if (!GetToken(true)) {
+        return false;
+      }
+      if (mToken.mType == eCSSToken_Ident) {
+        int32_t a;
+        if (mToken.mIdent.LowerCaseEqualsLiteral("x")) {
+          a = 0;
+        } else if (mToken.mIdent.LowerCaseEqualsLiteral("y")) {
+          a = 1;
+        } else if (mToken.mIdent.LowerCaseEqualsLiteral("z")) {
+          a = 2;
+        } else {
+          return false;
+        }
+        for (int32_t i = 0; i < 3; ++i) {
+          axisValues[i].SetFloatValue(i == a ? 1.0f : 0.0f, eCSSUnit_Number);
+        }
+      } else {
+        UngetToken();
+        for (int32_t i = 0; i < 3; ++i) {
+          if (ParseVariant(axisValues[i], VARIANT_NUMBER, nullptr) !=
+              CSSParseResult::Ok) {
+            return false;
+          }
+        }
+      }
+      if (!CheckEndProperty()) {
+        return false;
+      }
+      args.Clear();
+      for (int32_t i = 0; i < 3; ++i) {
+        args.AppendElement(axisValues[i]);
+      }
+      args.AppendElement(angle);
+      keyword = eCSSKeyword_rotate3d;
+    }
+  }
+
+  nsCSSValueSharedList* list = new nsCSSValueSharedList;
+  value.SetSharedListValue(list);
+  list->mHead = new nsCSSValueList;
+  RefPtr<nsCSSValue::Array> array =
+    list->mHead->mValue.InitFunction(keyword, args.Length());
+  for (uint32_t i = 0; i < args.Length(); ++i) {
+    array->Item(i + 1) = args[i];
+  }
+
+  AppendValue(aProp, value);
+  return true;
 }
 
 /* Parses a transform property list by continuously reading in properties

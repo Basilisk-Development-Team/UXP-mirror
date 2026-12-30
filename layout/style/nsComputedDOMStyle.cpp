@@ -49,6 +49,8 @@
 #include "prtime.h"
 #include "nsWrapperCacheInlines.h"
 #include "mozilla/AppUnits.h"
+#include "mozilla/FloatingPoint.h"
+#include "CSSCalc.h"
 #include <algorithm>
 
 using namespace mozilla;
@@ -1675,6 +1677,235 @@ nsComputedDOMStyle::DoGetTransformStyle()
   return val.forget();
 }
 
+/* Resolves one component of the scale property to the number it computes to.
+ * Scale percentages are fractions of nothing, and calc() folds, so a component
+ * never survives as a function. */
+struct ScaleComponentOps : public css::CSSValueInputCalcOps,
+                           public css::BasicFloatCalcOps
+{
+  ScaleComponentOps(nsStyleContext* aContext, nsPresContext* aPresContext,
+                    RuleNodeCacheConditions& aConditions)
+    : mContext(aContext), mPresContext(aPresContext), mConditions(aConditions)
+  {}
+
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    // A percentage is a plain factor and can appear in a number position.
+    // Anything else in one, such as sign(), folds rather than being read raw.
+    if (aValue.GetUnit() == eCSSUnit_Percent) {
+      return aValue.GetPercentValue();
+    }
+    return css::ComputeCalc(aValue, *this);
+  }
+
+  result_type ComputeLeafValue(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Percent) {
+      return aValue.GetPercentValue();
+    }
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    return NSAppUnitsToFloatPixels(
+      nsRuleNode::CalcLength(aValue, mContext, mPresContext, mConditions),
+      AppUnitsPerCSSPixel());
+  }
+
+  nsStyleContext* mContext;
+  nsPresContext* mPresContext;
+  RuleNodeCacheConditions& mConditions;
+};
+
+static float
+ComputedScaleComponent(const nsCSSValue& aValue,
+                       nsStyleContext* aContext,
+                       nsPresContext* aPresContext,
+                       RuleNodeCacheConditions& aConditions)
+{
+  if (aValue.IsCalcUnit()) {
+    ScaleComponentOps ops(aContext, aPresContext, aConditions);
+    return css::ComputeCalc(aValue, ops);
+  }
+  // Percentages are stored as fractions, so this is already the number the
+  // property computes to.
+  return aValue.GetFloatValue();
+}
+
+/* Resolves a rotate angle to degrees.  A calc() has to fold, since the angle
+ * is the only part of the property that can carry one and the computed value
+ * must not keep the unit the author happened to write.  Angular leaves are
+ * read in degrees; a length or percentage leaf contributes nothing, as an
+ * angle can carry neither. */
+struct AngleComponentOps : public css::CSSValueInputCalcOps,
+                           public css::BasicFloatCalcOps
+{
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    return css::ComputeCalc(aValue, *this);
+  }
+
+  result_type ComputeLeafValue(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    if (aValue.IsAngularUnit()) {
+      return float(aValue.GetAngleValueInDegrees());
+    }
+    return 0.0f;
+  }
+};
+
+static float
+ComputedAngleDegrees(const nsCSSValue& aValue)
+{
+  // A single-term calc() is folded to a plain angular leaf by the parser, so
+  // the non-finite check has to cover that shape too, not just a calc tree.
+  float degrees;
+  if (aValue.IsCalcUnit()) {
+    AngleComponentOps ops;
+    degrees = css::ComputeCalc(aValue, ops);
+  } else {
+    degrees = float(aValue.GetAngleValueInDegrees());
+  }
+  // css-values-4 §10.9.2: NaN censors to zero, and an infinite angle cannot be
+  // resolved against a turn.
+  return mozilla::IsFinite(degrees) ? degrees : 0.0f;
+}
+
+/* Rewrite every length in a transform-function argument to pixels, so that
+ * the computed value has absolute lengths but keeps its percentages.  The
+ * array is shared with the style struct, so calc() nodes are copied before
+ * being rewritten. */
+static void
+AbsolutizeLengths(nsCSSValue& aValue,
+                  nsStyleContext* aContext,
+                  nsPresContext* aPresContext,
+                  RuleNodeCacheConditions& aConditions)
+{
+  if (aValue.IsLengthUnit()) {
+    nscoord length =
+      nsRuleNode::CalcLength(aValue, aContext, aPresContext, aConditions);
+    aValue.SetFloatValue(
+      nsPresContext::AppUnitsToFloatCSSPixels(length), eCSSUnit_Pixel);
+    return;
+  }
+
+  if (!aValue.IsCalcUnit()) {
+    return;
+  }
+
+  nsCSSUnit unit = aValue.GetUnit();
+  const nsCSSValue::Array* source = aValue.GetArrayValue();
+  RefPtr<nsCSSValue::Array> copy = nsCSSValue::Array::Create(source->Count());
+  for (uint32_t i = 0; i < source->Count(); ++i) {
+    copy->Item(i) = source->Item(i);
+    AbsolutizeLengths(copy->Item(i), aContext, aPresContext, aConditions);
+  }
+  aValue.SetArrayValue(copy, unit);
+}
+
+/* Serializes one of the individual transform properties.  These compute to
+ * their bare components with lengths made absolute, so unlike DoGetTransform
+ * we do not collapse to a matrix, except as a fallback for an unexpected
+ * shape.  Percentages are left alone: they are still relative to the
+ * reference box at used-value time.
+ */
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetIndividualTransform(nsCSSPropertyID aProp,
+                                             const nsCSSValueSharedList* aList)
+{
+  RefPtr<nsROCSSPrimitiveValue> val = new nsROCSSPrimitiveValue;
+
+  if (!aList || !aList->mHead ||
+      aList->mHead->mValue.GetUnit() != eCSSUnit_Function) {
+    val->SetIdent(eCSSKeyword_none);
+    return val.forget();
+  }
+
+  const nsCSSValue::Array* array = aList->mHead->mValue.GetArrayValue();
+  RuleNodeCacheConditions dummy;
+  nsPresContext* presContext = mStyleContext->PresContext();
+
+  switch (nsStyleTransformMatrix::TransformFunctionOf(array)) {
+  case eCSSKeyword_scale:
+  case eCSSKeyword_scale3d:
+  case eCSSKeyword_rotate:
+  case eCSSKeyword_rotate3d:
+  case eCSSKeyword_translate:
+  case eCSSKeyword_translate3d: {
+    // Rebuild the function with absolute lengths, then let the ordinary
+    // serializer write the bare shortest form, dropping any trailing zero
+    // lengths and scale defaults.
+    RefPtr<nsCSSValue::Array> copy =
+      nsCSSValue::Array::Create(array->Count());
+    copy->Item(0) = array->Item(0);
+    for (uint32_t i = 1; i < array->Count(); ++i) {
+      copy->Item(i) = array->Item(i);
+      AbsolutizeLengths(copy->Item(i), mStyleContext, presContext, dummy);
+      if (aProp == eCSSProperty_scale) {
+        // Scale computes to numbers; nothing is left to serialise as a
+        // function or a percentage.
+        copy->Item(i).SetFloatValue(
+          ComputedScaleComponent(array->Item(i), mStyleContext, presContext,
+                                 dummy), eCSSUnit_Number);
+      } else if (aProp == eCSSProperty_rotate &&
+                 (copy->Item(i).IsAngularUnit() ||
+                  copy->Item(i).IsCalcUnit())) {
+        // Computed angles are canonicalised to degrees, calc() included; the
+        // computed value must not keep the specified unit.  The negated-axis
+        // form is left to the serializer, which moves the sign onto the angle.
+        copy->Item(i).SetFloatValue(
+          ComputedAngleDegrees(copy->Item(i)), eCSSUnit_Degree);
+      }
+    }
+
+    nsCSSValue value;
+    value.SetArrayValue(copy, eCSSUnit_Function);
+
+    nsAutoString result;
+    value.AppendToString(aProp, result, nsCSSValue::eNormalized);
+    val->SetString(result);
+    return val.forget();
+  }
+
+  default: {
+    nsStyleTransformMatrix::TransformReferenceBox refBox(mInnerFrame,
+                                                         nsSize(0, 0));
+    bool dummyBool;
+    gfx::Matrix4x4 matrix =
+      nsStyleTransformMatrix::ReadTransforms(nullptr, nullptr, nullptr,
+                                             aList->mHead, mStyleContext,
+                                             presContext,
+                                             dummy, refBox,
+                                             float(mozilla::AppUnitsPerCSSPixel()),
+                                             &dummyBool);
+    return MatrixToCSSValue(matrix);
+    }
+  }
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetRotate()
+{
+  return DoGetIndividualTransform(eCSSProperty_rotate,
+                                  StyleDisplay()->mSpecifiedRotate);
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetScale()
+{
+  return DoGetIndividualTransform(eCSSProperty_scale,
+                                  StyleDisplay()->mSpecifiedScale);
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetTranslate()
+{
+  return DoGetIndividualTransform(eCSSProperty_translate,
+                                  StyleDisplay()->mSpecifiedTranslate);
+}
+
 /* If the property is "none", hand back "none" wrapped in a value.
  * Otherwise, compute the aggregate transform matrix and hands it back in a
  * "matrix" wrapper.
@@ -2397,8 +2628,12 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
   if (aGradient->mRepeating) {
     aString.AppendLiteral("repeating-");
   }
-  bool isRadial = aGradient->mShape != NS_STYLE_GRADIENT_SHAPE_LINEAR;
-  if (isRadial) {
+  bool isConic = aGradient->mShape == NS_STYLE_GRADIENT_SHAPE_CONIC;
+  bool isRadial = !isConic &&
+                  aGradient->mShape != NS_STYLE_GRADIENT_SHAPE_LINEAR;
+  if (isConic) {
+    aString.AppendLiteral("conic-gradient(");
+  } else if (isRadial) {
     aString.AppendLiteral("radial-gradient(");
   } else {
     aString.AppendLiteral("linear-gradient(");
@@ -2433,7 +2668,30 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
       needSep = true;
     }
   }
-  if (aGradient->mBgPosX.GetUnit() != eStyleUnit_None) {
+  if (isConic) {
+    if (aGradient->mAngle.GetUnit() != eStyleUnit_None) {
+      aString.AppendLiteral("from ");
+      nsStyleUtil::AppendAngleValue(aGradient->mAngle, aString);
+      needSep = true;
+    }
+    if (aGradient->mBgPosX.GetUnit() != eStyleUnit_None &&
+        (aGradient->mBgPosX.GetUnit() != eStyleUnit_Percent ||
+         aGradient->mBgPosX.GetPercentValue() != 0.5f ||
+         aGradient->mBgPosY.GetUnit() != eStyleUnit_Percent ||
+         aGradient->mBgPosY.GetPercentValue() != 0.5f)) {
+      if (needSep) {
+        aString.Append(' ');
+      }
+      aString.AppendLiteral("at ");
+      AppendCSSGradientLength(aGradient->mBgPosX, tmpVal, aString);
+      if (aGradient->mBgPosY.GetUnit() != eStyleUnit_None) {
+        aString.Append(' ');
+        AppendCSSGradientLength(aGradient->mBgPosY, tmpVal, aString);
+      }
+      needSep = true;
+    }
+  }
+  if (!isConic && aGradient->mBgPosX.GetUnit() != eStyleUnit_None) {
     MOZ_ASSERT(aGradient->mBgPosY.GetUnit() != eStyleUnit_None);
     if (!isRadial && !aGradient->mLegacySyntax) {
       AppendCSSGradientToBoxPosition(aGradient, aString, needSep);
@@ -2456,7 +2714,7 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
       needSep = true;
     }
   }
-  if (aGradient->mAngle.GetUnit() != eStyleUnit_None) {
+  if (!isConic && aGradient->mAngle.GetUnit() != eStyleUnit_None) {
     MOZ_ASSERT(!isRadial || aGradient->mLegacySyntax);
     if (needSep) {
       aString.Append(' ');
@@ -2507,7 +2765,11 @@ nsComputedDOMStyle::GetCSSGradientString(const nsStyleGradient* aGradient,
       if (!stop.mIsInterpolationHint) {
         aString.Append(' ');
       }
-      AppendCSSGradientLength(stop.mLocation, tmpVal, aString);
+      if (stop.mLocation.IsAngleValue()) {
+        nsStyleUtil::AppendAngleValue(stop.mLocation, aString);
+      } else {
+        AppendCSSGradientLength(stop.mLocation, tmpVal, aString);
+      }
     }
     needSep = true;
   }

@@ -4367,11 +4367,17 @@ public:
                              const Point3D& aToTransformOrigin)
       : mFrame(nullptr)
       , mTransformList(aTransformList)
+      , mRotateList(nullptr)
+      , mScaleList(nullptr)
+      , mTranslateList(nullptr)
       , mToTransformOrigin(aToTransformOrigin)
     {}
 
     const nsIFrame* mFrame;
     RefPtr<nsCSSValueSharedList> mTransformList;
+    RefPtr<nsCSSValueSharedList> mRotateList;
+    RefPtr<nsCSSValueSharedList> mScaleList;
+    RefPtr<nsCSSValueSharedList> mTranslateList;
     const Point3D mToTransformOrigin;
   };
 
