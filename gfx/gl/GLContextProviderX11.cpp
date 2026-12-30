@@ -32,6 +32,7 @@ enum class X11ProviderSelection : uint8_t {
 
 StaticMutex sProviderMutex;
 X11ProviderKind sProviderKind = X11ProviderKind::Unresolved;
+X11ProviderSelection sCachedProviderSelection = X11ProviderSelection::Auto;
 
 static X11ProviderSelection
 ParseProviderSelection(const char* aValue)
@@ -59,13 +60,20 @@ GetProviderSelection()
         return ParseProviderSelection(envValue);
     }
 
-    nsAdoptingCString prefValue =
-        Preferences::GetCString("gfx.x11.gl-provider");
-    if (prefValue && !prefValue.IsEmpty()) {
-        return ParseProviderSelection(prefValue.get());
+    if (NS_IsMainThread()) {
+        X11ProviderSelection selection = X11ProviderSelection::Auto;
+        nsAdoptingCString prefValue =
+            Preferences::GetCString("gfx.x11.gl-provider");
+        if (prefValue && !prefValue.IsEmpty()) {
+            selection = ParseProviderSelection(prefValue.get());
+        }
+        StaticMutexAutoLock lock(sProviderMutex);
+        sCachedProviderSelection = selection;
+        return selection;
     }
 
-    return X11ProviderSelection::Auto;
+    StaticMutexAutoLock lock(sProviderMutex);
+    return sCachedProviderSelection;
 }
 
 template<typename EGLFn, typename GLXFn>
