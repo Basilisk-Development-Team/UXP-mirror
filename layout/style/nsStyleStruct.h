@@ -2768,6 +2768,7 @@ struct MOZ_NEEDS_MEMMOVABLE_MEMBERS nsStyleDisplay
     // All the parts of FRAMECHANGE are present in CalcDifference.
     return nsChangeHint(nsChangeHint_ReconstructFrame |
                         NS_STYLE_HINT_REFLOW |
+                        nsChangeHint_ScrollbarChange |
                         nsChangeHint_UpdateTransformLayer |
                         nsChangeHint_UpdateOverflow |
                         nsChangeHint_UpdatePostTransformOverflow |
@@ -3393,6 +3394,7 @@ struct MOZ_NEEDS_MEMMOVABLE_MEMBERS nsStyleUIReset
   static nsChangeHint MaxDifference() {
     return nsChangeHint_ReconstructFrame |
            NS_STYLE_HINT_REFLOW |
+           nsChangeHint_ScrollbarChange |
            nsChangeHint_NeutralChange;
   }
   static nsChangeHint DifferenceAlwaysHandledForDescendants() {
