@@ -79,7 +79,6 @@ DeviceManagerDx::LoadD3D11()
   sD3D11CreateDeviceFn =
     (decltype(D3D11CreateDevice)*)GetProcAddress(module, "D3D11CreateDevice");
   if (!sD3D11CreateDeviceFn) {
-    // We should just be on Windows Vista or XP in this case.
     d3d11.SetFailed(FeatureStatus::Unavailable, "Direct3D11 not available on this computer",
                     NS_LITERAL_CSTRING("FEATURE_FAILURE_D3D11_FUNCPTR"));
     return false;
@@ -522,8 +521,8 @@ DeviceManagerDx::CreateDecoderDevice()
     }
   }
 
-   if (!sD3D11CreateDeviceFn) {
-    // We should just be on Windows Vista or XP in this case.
+  if (!sD3D11CreateDeviceFn) {
+    // Direct3D 11 is not available on this computer.
     return nullptr;
   }
 

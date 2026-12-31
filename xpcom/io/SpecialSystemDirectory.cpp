@@ -611,8 +611,7 @@ GetSpecialSystemDirectory(SystemDirectories aSystemSystemDirectory,
         { 0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b }
       };
       nsresult rv = GetKnownFolder(&folderid_downloads, aFile);
-      // On WinXP, there is no downloads folder, default
-      // to 'Desktop'.
+      // If there is no downloads folder, default to 'Desktop'.
       if (NS_ERROR_FAILURE == rv) {
         rv = GetWindowsFolder(CSIDL_DESKTOP, aFile);
       }

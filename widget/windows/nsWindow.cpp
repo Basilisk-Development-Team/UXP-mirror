@@ -1045,7 +1045,7 @@ const wchar_t*
 nsWindow::GetWindowPopupClass() const
 {
   return RegisterWindowClass(kClassNameDropShadow,
-                             CS_XP_DROPSHADOW, gStockApplicationIcon);
+                             CS_DROPSHADOW, gStockApplicationIcon);
 }
 
 /**************************************************************

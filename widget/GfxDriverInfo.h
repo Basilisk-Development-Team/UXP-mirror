@@ -41,9 +41,6 @@ namespace widget {
 enum class OperatingSystem {
   Unknown,
   Windows,
-  WindowsXP,
-  WindowsServer2003,
-  WindowsVista,
   Windows7,
   Windows8,
   Windows8_1,
