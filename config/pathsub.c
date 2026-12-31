@@ -19,14 +19,6 @@
 #include <sys/stat.h>
 #include "pathsub.h"
 
-#ifdef USE_REENTRANT_LIBC
-#include <libc_r.h>
-#endif
-
-#ifdef SUNOS4
-#include "sunos4.h"
-#endif
-
 #ifndef D_INO
 #define D_INO	d_ino
 #endif
@@ -39,23 +31,13 @@ fail(const char *format, ...)
     int error;
     va_list ap;
 
-#ifdef USE_REENTRANT_LIBC
-    R_STRERROR_INIT_R();
-#endif
-
     error = errno;
     fprintf(stderr, "%s: ", program);
     va_start(ap, format);
     vfprintf(stderr, format, ap);
     va_end(ap);
     if (error) {
-
-#ifdef USE_REENTRANT_LIBC
-    R_STRERROR_R(errno);
-	fprintf(stderr, ": %s", r_strerror_r);
-#else
 	fprintf(stderr, ": %s", strerror(errno));
-#endif
     }
 
     putc('\n', stderr);

@@ -418,11 +418,7 @@ xt_client_xloop_create(void)
     g_source_set_can_recurse(gs, TRUE);
     tag = g_source_attach(gs, (GMainContext*)NULL);
     g_source_unref(gs);
-#ifdef VMS
-    cnumber = XConnectionNumber(xtdisplay);
-#else
     cnumber = ConnectionNumber(xtdisplay);
-#endif
     xt_event_poll_fd.fd = cnumber;
     xt_event_poll_fd.events = G_IO_IN; 
     xt_event_poll_fd.revents = 0;    /* hmm... is this correct? */

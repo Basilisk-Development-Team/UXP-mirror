@@ -1632,13 +1632,9 @@ Interpret(JSContext* cx, RunState& state)
  * switch statement or by indirect goto (aka a threaded interpreter), depending
  * on compiler support.
  *
- * Threaded interpretation appears to be well-supported by GCC 3 and higher.
- * IBM's C compiler when run with the right options (e.g., -qlanglvl=extended)
- * also supports threading. Ditto the SunPro C compiler.
+ * Threaded interpretation is supported by GCC and clang.
  */
-#if (defined(__GNUC__) ||                                                         \
-     (__IBMC__ >= 700 && defined __IBM_COMPUTED_GOTO) ||                      \
-     __SUNPRO_C >= 0x570)
+#if defined(__GNUC__)
 // Non-standard but faster indirect-goto-based dispatch.
 # define INTERPRETER_LOOP()
 # define CASE(OP)                 label_##OP:

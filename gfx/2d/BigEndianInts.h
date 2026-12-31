@@ -14,18 +14,10 @@ namespace mozilla {
 
 struct BigEndianUint16
 {
-#ifdef __SUNPRO_CC
-  BigEndianUint16& operator=(const uint16_t aValue)
-  {
-    value = NativeEndian::swapToBigEndian(aValue);
-    return *this;
-  }
-#else
   MOZ_IMPLICIT BigEndianUint16(const uint16_t aValue)
   {
     value = NativeEndian::swapToBigEndian(aValue);
   }
-#endif
 
   operator uint16_t() const
   {
@@ -50,18 +42,10 @@ private:
 
 struct BigEndianUint32
 {
-#ifdef __SUNPRO_CC
-  BigEndianUint32& operator=(const uint32_t aValue)
-  {
-    value = NativeEndian::swapToBigEndian(aValue);
-    return *this;
-  }
-#else
   MOZ_IMPLICIT BigEndianUint32(const uint32_t aValue)
   {
     value = NativeEndian::swapToBigEndian(aValue);
   }
-#endif
 
   operator uint32_t() const
   {

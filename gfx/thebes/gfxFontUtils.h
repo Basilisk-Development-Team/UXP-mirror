@@ -330,18 +330,10 @@ namespace mozilla {
 #pragma pack(1)
 
 struct AutoSwap_PRUint16 {
-#ifdef __SUNPRO_CC
-    AutoSwap_PRUint16& operator = (const uint16_t aValue)
-    {
-        this->value = mozilla::NativeEndian::swapToBigEndian(aValue);
-        return *this;
-    }
-#else
     MOZ_IMPLICIT AutoSwap_PRUint16(uint16_t aValue)
     {
         value = mozilla::NativeEndian::swapToBigEndian(aValue);
     }
-#endif
     operator uint16_t() const
     {
         return mozilla::NativeEndian::swapFromBigEndian(value);
@@ -362,18 +354,10 @@ private:
 };
 
 struct AutoSwap_PRInt16 {
-#ifdef __SUNPRO_CC
-    AutoSwap_PRInt16& operator = (const int16_t aValue)
-    {
-        this->value = mozilla::NativeEndian::swapToBigEndian(aValue);
-        return *this;
-    }
-#else
     MOZ_IMPLICIT AutoSwap_PRInt16(int16_t aValue)
     {
         value = mozilla::NativeEndian::swapToBigEndian(aValue);
     }
-#endif
     operator int16_t() const
     {
         return mozilla::NativeEndian::swapFromBigEndian(value);
@@ -389,18 +373,10 @@ private:
 };
 
 struct AutoSwap_PRUint32 {
-#ifdef __SUNPRO_CC
-    AutoSwap_PRUint32& operator = (const uint32_t aValue)
-    {
-        this->value = mozilla::NativeEndian::swapToBigEndian(aValue);
-        return *this;
-    }
-#else
     MOZ_IMPLICIT AutoSwap_PRUint32(uint32_t aValue)
     {
         value = mozilla::NativeEndian::swapToBigEndian(aValue);
     }
-#endif
     operator uint32_t() const
     {
         return mozilla::NativeEndian::swapFromBigEndian(value);
@@ -411,18 +387,10 @@ private:
 };
 
 struct AutoSwap_PRInt32 {
-#ifdef __SUNPRO_CC
-    AutoSwap_PRInt32& operator = (const int32_t aValue)
-    {
-        this->value = mozilla::NativeEndian::swapToBigEndian(aValue);
-        return *this;
-    }
-#else
     MOZ_IMPLICIT AutoSwap_PRInt32(int32_t aValue)
     {
         value = mozilla::NativeEndian::swapToBigEndian(aValue);
     }
-#endif
     operator int32_t() const
     {
         return mozilla::NativeEndian::swapFromBigEndian(value);
@@ -433,18 +401,10 @@ private:
 };
 
 struct AutoSwap_PRUint64 {
-#ifdef __SUNPRO_CC
-    AutoSwap_PRUint64& operator = (const uint64_t aValue)
-    {
-        this->value = mozilla::NativeEndian::swapToBigEndian(aValue);
-        return *this;
-    }
-#else
     MOZ_IMPLICIT AutoSwap_PRUint64(uint64_t aValue)
     {
         value = mozilla::NativeEndian::swapToBigEndian(aValue);
     }
-#endif
     operator uint64_t() const
     {
         return mozilla::NativeEndian::swapFromBigEndian(value);

@@ -1041,8 +1041,7 @@ static const JSFunctionSpec number_static_methods[] = {
 void
 js::FIX_FPU()
 {
-#if (defined __GNUC__ && defined __i386__) || \
-    (defined __SUNPRO_CC && defined __i386)
+#if defined __GNUC__ && defined __i386__
     short control;
     asm("fstcw %0" : "=m" (control) : );
     control &= ~0x300; // Lower bits 8 and 9 (precision control).

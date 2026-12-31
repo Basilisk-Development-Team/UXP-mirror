@@ -62,10 +62,6 @@
 	#define vprof_align8(t) __declspec(align(8)) t
 #elif defined(__GNUC__)
 	#define vprof_align8(t) t __attribute__ ((aligned (8)))
-#elif defined(__SUNPRO_C) || defined(__SUNPRO_CC)
-	#define vprof_align8(t) t __attribute__ ((aligned (8)))
-#elif defined(VMCFG_SYMBIAN)
-	#define vprof_align8(t) t __attribute__ ((aligned (8)))
 #endif
 
 #ifdef __cplusplus
@@ -86,7 +82,6 @@ uint64_t readTimestampCounter();
 
 #ifndef DOPROF
 #define _nvprof(e,v)
-#ifndef VMCFG_SYMBIAN
 #define _vprof(v,...)
 #define _hprof(v,n,...)
 #define _nhprof(e,v,n,...)
@@ -98,7 +93,6 @@ uint64_t readTimestampCounter();
 #define _jnhprof_init(id,e,n,...)
 #define _jvprof(id,v)
 #define _jhprof(id,v)
-#endif // ! VMCFG_SYMBIAN
 #else
 
 // Historical/compatibility note:

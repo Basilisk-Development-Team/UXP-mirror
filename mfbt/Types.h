@@ -41,8 +41,6 @@
 #else /* Unix */
 #  ifdef HAVE_VISIBILITY_ATTRIBUTE
 #    define MOZ_EXPORT       __attribute__((visibility("default")))
-#  elif defined(__SUNPRO_C) || defined(__SUNPRO_CC)
-#    define MOZ_EXPORT      __global
 #  else
 #    define MOZ_EXPORT /* nothing */
 #  endif
@@ -57,18 +55,10 @@
  * mode.
  */
 #ifdef _WIN32
-#  if defined(__MWERKS__)
-#    define MOZ_IMPORT_API /* nothing */
-#  else
-#    define MOZ_IMPORT_API __declspec(dllimport)
-#  endif
-#else
-#  define MOZ_IMPORT_API MOZ_EXPORT
-#endif
-
-#if defined(_WIN32) && !defined(__MWERKS__)
+#  define MOZ_IMPORT_API   __declspec(dllimport)
 #  define MOZ_IMPORT_DATA  __declspec(dllimport)
 #else
+#  define MOZ_IMPORT_API   MOZ_EXPORT
 #  define MOZ_IMPORT_DATA  MOZ_EXPORT
 #endif
 
